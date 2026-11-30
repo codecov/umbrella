@@ -5,7 +5,7 @@ from hashlib import sha1, sha256
 from typing import Literal
 
 import sentry_sdk
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -221,87 +221,64 @@ class GithubWebhookHandler(APIView):
             self._inc_err("invalid_payload")
             return Response(status=status.HTTP_400_BAD_REQUEST)
 
-        repos = Repository.objects.filter(
-            author__service=self.service_name,
-            service_id=repo_service_id,
-            deleted=False,
+        # A sync may already have created a duplicate under the new owner, so the
+        # source is the oldest live row under any other owner
+        repo = (
+            Repository.objects.filter(
+                author__service=self.service_name,
+                service_id=repo_service_id,
+                deleted=False,
+            )
+            .exclude(author__service_id=owner_service_id)
+            .order_by("repoid")
+            .first()
         )
-        # A sync or another event may already have created a duplicate under the
-        # new owner, so pick the source by the previous owner GitHub reports.
-        source = repos.exclude(author__service_id=owner_service_id)
-        previous_owner = (
-            request.data.get("changes", {}).get("owner", {}).get("from", {})
-        )
-        previous_owner_service_id = (
-            previous_owner.get("organization") or previous_owner.get("user") or {}
-        ).get("id")
-        if previous_owner_service_id:
-            source = source.filter(author__service_id=previous_owner_service_id)
-
-        repo = source.first()
         if repo is None:
             # Already moved, or new to Codecov and created if the owner uses the app
             self._get_repo(request)
             return Response()
 
         new_owner = self._get_or_update_transfer_owner(owner_service_id, owner_login)
-        if new_owner is None:
-            return Response()
-
         new_name = repo_data.get("name") or repo.name
-        destination = Repository.objects.filter(author=new_owner)
         # The installation sync inserts its own row for repos it can't find under
-        # the new owner, so an empty duplicate is expected and can be replaced
-        duplicates = list(destination.filter(service_id=repo.service_id))
-        conflicting_repoids = [
-            duplicate.repoid
-            for duplicate in duplicates
-            if Commit.objects.filter(repository=duplicate).exists()
-        ] + list(
-            destination.filter(name=new_name)
-            .exclude(service_id=repo.service_id)
-            .values_list("repoid", flat=True)
+        # the new owner, so empty colliding rows are expected and can be replaced
+        colliding = list(
+            Repository.objects.filter(author=new_owner).filter(
+                Q(service_id=repo.service_id) | Q(name=new_name)
+            )
         )
-        if conflicting_repoids:
+        if Commit.objects.filter(repository__in=colliding).exists():
             log.warning(
                 "Cannot transfer repository, new owner already has a conflicting repository",
                 extra={
                     "repoid": repo.repoid,
                     "new_ownerid": new_owner.ownerid,
-                    "conflicting_repoids": conflicting_repoids,
+                    "colliding_repoids": [r.repoid for r in colliding],
                 },
             )
             self._inc_err("transfer_conflict")
             return Response()
 
         old_ownerid = repo.author_id
-        try:
-            with transaction.atomic():
-                for duplicate in duplicates:
-                    self._park_duplicate_repo(duplicate)
-                repo.author = new_owner
-                repo.name = new_name
-                repo.save(update_fields=["author", "name", "updatestamp"])
-        except IntegrityError:
-            log.warning(
-                "Cannot transfer repository, a conflicting repository was created concurrently",
-                extra={"repoid": repo.repoid, "new_ownerid": new_owner.ownerid},
-            )
-            self._inc_err("transfer_conflict")
-            return Response()
+        with transaction.atomic():
+            for colliding_repo in colliding:
+                self._park_replaced_repo(colliding_repo)
+            repo.author = new_owner
+            repo.name = new_name
+            repo.save(update_fields=["author", "name", "updatestamp"])
         log.info(
             "Repository transferred",
             extra={
                 "repoid": repo.repoid,
                 "old_ownerid": old_ownerid,
                 "new_ownerid": new_owner.ownerid,
-                "replaced_repoids": [duplicate.repoid for duplicate in duplicates],
+                "replaced_repoids": [r.repoid for r in colliding],
                 "github_webhook_event": self.event,
             },
         )
         return Response()
 
-    def _park_duplicate_repo(self, repo: Repository) -> None:
+    def _park_replaced_repo(self, repo: Repository) -> None:
         # Saving (not deleting) re-syncs Shelter, which moves the doc off the slug
         repo.deleted = True
         repo.active = False
@@ -312,7 +289,7 @@ class GithubWebhookHandler(APIView):
             update_fields=["deleted", "active", "activated", "name", "service_id"]
         )
 
-    def _get_or_update_transfer_owner(self, service_id, username) -> Owner | None:
+    def _get_or_update_transfer_owner(self, service_id, username) -> Owner:
         # GitHub logins can be reused, so free this one from any stale owner first
         stale_owner = (
             Owner.objects.filter(service=self.service_name, username=username)
@@ -328,20 +305,11 @@ class GithubWebhookHandler(APIView):
             stale_owner.save(update_fields=["username"])
             Session.objects.filter(owner=stale_owner).delete()
 
-        try:
-            owner, created = Owner.objects.get_or_create(
-                service=self.service_name,
-                service_id=service_id,
-                defaults={"username": username, "createstamp": timezone.now()},
-            )
-        except IntegrityError:
-            log.warning(
-                "Cannot create owner for transferred repository",
-                extra={"owner_service_id": service_id, "username": username},
-            )
-            self._inc_err("owner_conflict")
-            return None
-
+        owner, created = Owner.objects.get_or_create(
+            service=self.service_name,
+            service_id=service_id,
+            defaults={"username": username, "createstamp": timezone.now()},
+        )
         if not created and owner.username != username:
             owner.username = username
             owner.save(update_fields=["username"])
