@@ -5,6 +5,7 @@ from hashlib import sha1, sha256
 from unittest.mock import call, patch
 
 import pytest
+from django.db import IntegrityError
 from freezegun import freeze_time
 from rest_framework import status
 from rest_framework.reverse import reverse
@@ -17,6 +18,7 @@ from codecov_auth.models import (
     Owner,
     Service,
 )
+from core.models import Repository
 from shared.django_apps.codecov_auth.tests.factories import (
     AccountFactory,
     GithubAppInstallationFactory,
@@ -198,22 +200,25 @@ class GithubWebhookHandlerTests(APITestCase):
         assert self.repo.active is False
         assert self.repo.activated is False
 
+    def _post_transfer(self, owner_id, login, name=None, repo_id=None, from_id=None):
+        data = {
+            "action": "transferred",
+            "repository": {
+                "id": repo_id if repo_id is not None else self.repo.service_id,
+                "name": name or self.repo.name,
+                "owner": {"id": owner_id, "login": login},
+            },
+        }
+        if from_id is not None:
+            data["changes"] = {"owner": {"from": {"organization": {"id": from_id}}}}
+        return self._post_event_data(event=GitHubWebhookEvents.REPOSITORY, data=data)
+
     @patch("utils.shelter.ShelterPubsub.publish")
     def test_repository_transferred_moves_repo_to_new_owner(self, publish):
         new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
         old_ownerid = self.repo.author_id
 
-        response = self._post_event_data(
-            event=GitHubWebhookEvents.REPOSITORY,
-            data={
-                "action": "transferred",
-                "repository": {
-                    "id": self.repo.service_id,
-                    "name": self.repo.name,
-                    "owner": {"id": 999, "login": new_owner.username},
-                },
-            },
-        )
+        response = self._post_transfer(999, new_owner.username)
 
         assert response.status_code == status.HTTP_200_OK
         self.repo.refresh_from_db()
@@ -223,59 +228,194 @@ class GithubWebhookHandlerTests(APITestCase):
             {"type": "repo", "sync": "one", "id": self.repo.repoid}
         )
 
-    def test_repository_transferred_creates_unknown_new_owner(self):
-        response = self._post_event_data(
-            event=GitHubWebhookEvents.REPOSITORY,
-            data={
-                "action": "transferred",
-                "repository": {
-                    "id": self.repo.service_id,
-                    "name": self.repo.name,
-                    "owner": {"id": 4201409, "login": "midea-lan"},
-                },
-            },
-        )
+    @patch("utils.shelter.ShelterPubsub.publish")
+    def test_repository_transferred_creates_unknown_new_owner(self, publish):
+        response = self._post_transfer(4201409, "midea-lan")
 
         assert response.status_code == status.HTTP_200_OK
         self.repo.refresh_from_db()
         assert self.repo.author.service_id == "4201409"
         assert self.repo.author.username == "midea-lan"
+        publish.assert_any_call(
+            {"type": "owner", "sync": "one", "id": self.repo.author_id}
+        )
+        publish.assert_any_call({"type": "repo", "sync": "one", "id": self.repo.repoid})
 
-    def test_repository_transferred_unknown_repo_returns_not_found(self):
-        response = self._post_event_data(
-            event=GitHubWebhookEvents.REPOSITORY,
-            data={
-                "action": "transferred",
-                "repository": {
-                    "id": -1,
-                    "name": "missing",
-                    "owner": {"id": 999, "login": "newowner"},
-                },
-            },
+    def test_repository_transferred_applies_new_name(self):
+        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
+
+        response = self._post_transfer(999, new_owner.username, name="renamed")
+
+        assert response.status_code == status.HTTP_200_OK
+        self.repo.refresh_from_db()
+        assert self.repo.author_id == new_owner.ownerid
+        assert self.repo.name == "renamed"
+
+    def test_repository_transferred_picks_repo_of_previous_owner(self):
+        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
+        stale = RepositoryFactory(
+            author=OwnerFactory(service=Service.GITHUB.value),
+            service_id=self.repo.service_id,
         )
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
-
-    def test_repository_transferred_skips_name_conflict(self):
-        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
-        RepositoryFactory(author=new_owner, name=self.repo.name, service_id=1)
-        old_ownerid = self.repo.author_id
-
-        response = self._post_event_data(
-            event=GitHubWebhookEvents.REPOSITORY,
-            data={
-                "action": "transferred",
-                "repository": {
-                    "id": self.repo.service_id,
-                    "name": self.repo.name,
-                    "owner": {"id": 999, "login": new_owner.username},
-                },
-            },
+        response = self._post_transfer(
+            999, new_owner.username, from_id=self.repo.author.service_id
         )
 
         assert response.status_code == status.HTTP_200_OK
         self.repo.refresh_from_db()
+        stale.refresh_from_db()
+        assert self.repo.author_id == new_owner.ownerid
+        assert stale.author_id != new_owner.ownerid
+
+    @patch("utils.shelter.ShelterPubsub.publish")
+    def test_repository_transferred_replaces_empty_duplicate(self, publish):
+        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
+        duplicate = RepositoryFactory(
+            author=new_owner, name=self.repo.name, service_id=self.repo.service_id
+        )
+        publish.reset_mock()
+
+        response = self._post_transfer(999, new_owner.username)
+
+        assert response.status_code == status.HTTP_200_OK
+        self.repo.refresh_from_db()
+        duplicate.refresh_from_db()
+        assert self.repo.author_id == new_owner.ownerid
+        assert duplicate.deleted is True
+        assert duplicate.service_id != self.repo.service_id
+        assert duplicate.name != self.repo.name
+        publish.assert_any_call({"type": "repo", "sync": "one", "id": duplicate.repoid})
+        publish.assert_any_call({"type": "repo", "sync": "one", "id": self.repo.repoid})
+
+    @patch("utils.shelter.ShelterPubsub.publish")
+    def test_repository_transferred_reports_duplicate_with_commits(self, publish):
+        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
+        duplicate = RepositoryFactory(
+            author=new_owner, name="duplicate", service_id=self.repo.service_id
+        )
+        CommitFactory(repository=duplicate)
+        old_ownerid = self.repo.author_id
+        publish.reset_mock()
+
+        with self.assertLogs("webhook_handlers.views.github", "WARNING") as logs:
+            response = self._post_transfer(
+                999, new_owner.username, from_id=self.repo.author.service_id
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        self.repo.refresh_from_db()
         assert self.repo.author_id == old_ownerid
+        assert logs.records[0].conflicting_repoids == [duplicate.repoid]
+        publish.assert_not_called()
+
+    @patch("utils.shelter.ShelterPubsub.publish")
+    def test_repository_transferred_skips_name_conflict(self, publish):
+        new_owner = OwnerFactory(service=Service.GITHUB.value, service_id=999)
+        RepositoryFactory(author=new_owner, name=self.repo.name, service_id=1)
+        old_ownerid = self.repo.author_id
+        publish.reset_mock()
+
+        response = self._post_transfer(999, new_owner.username)
+
+        assert response.status_code == status.HTTP_200_OK
+        self.repo.refresh_from_db()
+        assert self.repo.author_id == old_ownerid
+        publish.assert_not_called()
+
+    @patch("utils.shelter.ShelterPubsub.publish")
+    def test_repository_transferred_already_moved_is_noop(self, publish):
+        new_owner = self.repo.author
+
+        response = self._post_transfer(new_owner.service_id, new_owner.username)
+
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
+    def test_repository_transferred_updates_stale_owner_username(self):
+        new_owner = OwnerFactory(
+            service=Service.GITHUB.value, service_id=999, username="old-login"
+        )
+
+        response = self._post_transfer(999, "new-login")
+
+        assert response.status_code == status.HTTP_200_OK
+        new_owner.refresh_from_db()
+        self.repo.refresh_from_db()
+        assert new_owner.username == "new-login"
+        assert self.repo.author_id == new_owner.ownerid
+
+    def test_repository_transferred_clears_username_of_stale_owner(self):
+        new_owner = OwnerFactory(
+            service=Service.GITHUB.value, service_id=999, username="old-login"
+        )
+        stale_owner = OwnerFactory(service=Service.GITHUB.value, username="new-login")
+
+        response = self._post_transfer(999, "new-login")
+
+        assert response.status_code == status.HTTP_200_OK
+        new_owner.refresh_from_db()
+        stale_owner.refresh_from_db()
+        self.repo.refresh_from_db()
+        assert new_owner.username == "new-login"
+        assert stale_owner.username is None
+        assert self.repo.author_id == new_owner.ownerid
+
+    @patch.object(Owner.objects, "get_or_create", side_effect=IntegrityError)
+    def test_repository_transferred_skips_new_owner_with_taken_username(self, _):
+        old_ownerid = self.repo.author_id
+
+        response = self._post_transfer(4201409, "midea-lan")
+
+        assert response.status_code == status.HTTP_200_OK
+        self.repo.refresh_from_db()
+        assert self.repo.author_id == old_ownerid
+
+    def test_repository_transferred_ignores_deleted_repo(self):
+        self.repo.deleted = True
+        self.repo.save()
+        old_ownerid = self.repo.author_id
+
+        self._post_transfer(999, "newowner")
+
+        self.repo.refresh_from_db()
+        assert self.repo.author_id == old_ownerid
+
+    def test_repository_transferred_creates_repo_new_to_codecov(self):
+        new_owner = OwnerFactory(
+            service=Service.GITHUB.value, service_id=999, integration_id=1
+        )
+        data = {
+            "action": "transferred",
+            "repository": {
+                "id": 54321,
+                "name": "brand-new",
+                "private": False,
+                "owner": {"id": 999, "login": new_owner.username},
+            },
+        }
+
+        response = self._post_event_data(
+            event=GitHubWebhookEvents.REPOSITORY, data=data
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert Repository.objects.filter(
+            author=new_owner, service_id="54321", name="brand-new"
+        ).exists()
+
+    def test_repository_transferred_unknown_repo_returns_not_found(self):
+        response = self._post_transfer(999, "newowner", name="missing", repo_id=-1)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_repository_transferred_invalid_payload(self):
+        response = self._post_event_data(
+            event=GitHubWebhookEvents.REPOSITORY,
+            data={"action": "transferred", "repository": {"id": 1}},
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_repository_delete_renames_repo(self):
         self.repo.name = "testing"
