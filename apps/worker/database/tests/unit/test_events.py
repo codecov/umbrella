@@ -1,21 +1,32 @@
+import gc
+import json
 import logging
 import os
 
+import pytest
+from sqlalchemy.orm import Session
+
 import database.events  # noqa: F401
 from database.tests.factories import OwnerFactory, RepositoryFactory
+from services.repository import upsert_author
 from shared.plan.constants import DEFAULT_FREE_PLAN, PlanName
 from tasks.github_marketplace import SyncPlansTask
+from tasks.sync_repos import SyncReposTask
 
 
 def _plan_change_records(caplog):
     return [r for r in caplog.records if r.message == "Owner plan changed"]
 
 
-def test_shelter_repo_sync(dbsession, mock_configuration, mocker):
-    # this prevents the pubsub SDK from trying to load credentials
-    os.environ["PUBSUB_EMULATOR_HOST"] = "localhost"
-    publish = mocker.patch("google.cloud.pubsub_v1.PublisherClient.publish")
+def _published_ids(publish, sync_type):
+    messages = [json.loads(call.args[1]) for call in publish.call_args_list]
+    return [m["id"] for m in messages if m["type"] == sync_type]
 
+
+@pytest.fixture
+def shelter_publish(mock_configuration, mocker, monkeypatch):
+    # this prevents the pubsub SDK from trying to load credentials
+    monkeypatch.setenv("PUBSUB_EMULATOR_HOST", "localhost")
     mock_configuration.set_params(
         {
             "setup": {
@@ -27,7 +38,22 @@ def test_shelter_repo_sync(dbsession, mock_configuration, mocker):
             }
         }
     )
+    return mocker.patch("google.cloud.pubsub_v1.PublisherClient.publish")
 
+
+@pytest.fixture
+def committing_session(engine):
+    """Session whose commits end its root transaction, unlike `dbsession`."""
+    connection = engine.connect()
+    transaction = connection.begin()
+    session = Session(bind=connection)
+    yield session
+    session.close()
+    transaction.rollback()
+    connection.close()
+
+
+def test_shelter_repo_sync(dbsession, shelter_publish):
     # this triggers the publish via SQLAlchemy events (after_insert)
     repo = RepositoryFactory(
         repoid=91728376,
@@ -38,16 +64,11 @@ def test_shelter_repo_sync(dbsession, mock_configuration, mocker):
     dbsession.add(repo)
     dbsession.commit()
 
-    publish.assert_any_call(
-        "projects/test-project-id/topics/test-topic-id",
-        b'{"type": "owner", "sync": "one", "id": 123}',
-    )
-    publish.assert_any_call(
+    shelter_publish.assert_any_call(
         "projects/test-project-id/topics/test-topic-id",
         b'{"type": "repo", "sync": "one", "id": 91728376}',
     )
-    publish_calls = publish.call_args_list
-    assert len(publish_calls) == 2
+    assert len(_published_ids(shelter_publish, "repo")) == 1
 
     # Synchronize object flush for history.deleted to be perceived by sqlalchemy
     dbsession.refresh(repo)
@@ -56,98 +77,128 @@ def test_shelter_repo_sync(dbsession, mock_configuration, mocker):
     repo.name = "test-456"
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(publish_calls) == 3
+    assert len(_published_ids(shelter_publish, "repo")) == 2
 
     # Does not trigger another publish with untracked field
     repo.message = "foo"
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(publish_calls) == 3
+    assert len(_published_ids(shelter_publish, "repo")) == 2
 
-    # Triggers a repo publish when owner is changed (plus the new owner's insert)
+    # Triggers call when owner is changed
     repo.author = OwnerFactory(ownerid=456)
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(publish_calls) == 5
+    assert len(_published_ids(shelter_publish, "repo")) == 3
 
     # Triggers call when private is changed
     repo.private = True
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(publish_calls) == 6
+    assert len(_published_ids(shelter_publish, "repo")) == 4
 
 
-def test_shelter_owner_insert_sync(dbsession, mock_configuration, mocker):
-    os.environ["PUBSUB_EMULATOR_HOST"] = "localhost"
-    publish = mocker.patch("google.cloud.pubsub_v1.PublisherClient.publish")
+def test_shelter_owner_insert_sync_waits_for_commit(
+    committing_session, shelter_publish
+):
+    committing_session.add(OwnerFactory(ownerid=777, username="new-org"))
+    committing_session.flush()
+    assert _published_ids(shelter_publish, "owner") == []
 
-    mock_configuration.set_params(
-        {
-            "setup": {
-                "shelter": {
-                    "pubsub_project_id": "test-project-id",
-                    "sync_repo_topic_id": "test-topic-id",
-                    "enabled": True,
-                }
-            }
-        }
-    )
-
-    dbsession.add(OwnerFactory(ownerid=777, username="new-org", service="github"))
-    dbsession.commit()
-
-    publish.assert_called_once_with(
+    committing_session.commit()
+    shelter_publish.assert_called_once_with(
         "projects/test-project-id/topics/test-topic-id",
         b'{"type": "owner", "sync": "one", "id": 777}',
     )
 
 
-def test_shelter_owner_insert_without_username_is_skipped(
-    dbsession, mock_configuration, mocker
+def test_shelter_owner_insert_sync_waits_for_outer_commit(
+    committing_session, shelter_publish
 ):
-    os.environ["PUBSUB_EMULATOR_HOST"] = "localhost"
-    publish = mocker.patch("google.cloud.pubsub_v1.PublisherClient.publish")
+    owner = upsert_author(committing_session, "github", "7780", "upserted-org")
+    assert _published_ids(shelter_publish, "owner") == []
 
-    mock_configuration.set_params(
-        {
-            "setup": {
-                "shelter": {
-                    "pubsub_project_id": "test-project-id",
-                    "sync_repo_topic_id": "test-topic-id",
-                    "enabled": True,
-                }
-            }
-        }
+    committing_session.commit()
+    assert _published_ids(shelter_publish, "owner") == [owner.ownerid]
+
+
+def test_shelter_owner_insert_sync_after_owner_is_garbage_collected(
+    committing_session, shelter_publish
+):
+    ownerid = SyncReposTask().upsert_owner(
+        committing_session, "github", "7781", "collected-org"
     )
+    gc.collect()
 
-    dbsession.add(OwnerFactory(ownerid=778, username=None, service="github"))
-    dbsession.commit()
+    committing_session.commit()
+    assert _published_ids(shelter_publish, "owner") == [ownerid]
 
-    publish.assert_not_called()
+
+def test_shelter_owner_insert_sync_skipped_on_rollback(
+    committing_session, shelter_publish
+):
+    committing_session.add(OwnerFactory(ownerid=778, username="rolled-back-org"))
+    committing_session.flush()
+    committing_session.rollback()
+    committing_session.commit()
+
+    shelter_publish.assert_not_called()
+
+
+def test_shelter_owner_insert_sync_skipped_on_savepoint_rollback(
+    committing_session, shelter_publish
+):
+    committing_session.add(OwnerFactory(ownerid=779, username="kept-org"))
+    savepoint = committing_session.begin_nested()
+    committing_session.add(OwnerFactory(ownerid=780, username="savepoint-org"))
+    committing_session.flush()
+    savepoint.rollback()
+    committing_session.commit()
+
+    assert _published_ids(shelter_publish, "owner") == [779]
+
+
+def test_shelter_owner_insert_without_username_is_skipped(
+    committing_session, shelter_publish
+):
+    committing_session.add(OwnerFactory(ownerid=781, username=None))
+    committing_session.commit()
+
+    shelter_publish.assert_not_called()
 
 
 def test_shelter_owner_insert_when_shelter_disabled(
-    dbsession, mock_configuration, mocker
+    committing_session, shelter_publish, mock_configuration
 ):
-    os.environ["PUBSUB_EMULATOR_HOST"] = "localhost"
-    publish = mocker.patch("google.cloud.pubsub_v1.PublisherClient.publish")
+    mock_configuration.set_params({"setup": {"shelter": {"enabled": False}}})
 
-    mock_configuration.set_params(
-        {
-            "setup": {
-                "shelter": {
-                    "pubsub_project_id": "test-project-id",
-                    "sync_repo_topic_id": "test-topic-id",
-                    "enabled": False,
-                }
-            }
-        }
-    )
+    committing_session.add(OwnerFactory(ownerid=782, username="other-org"))
+    committing_session.commit()
 
-    dbsession.add(OwnerFactory(ownerid=779, username="other-org", service="github"))
+    shelter_publish.assert_not_called()
+
+
+def test_shelter_owner_username_set_after_expiry(dbsession, shelter_publish):
+    owner = OwnerFactory(ownerid=783, username=None)
+    dbsession.add(owner)
     dbsession.commit()
 
-    publish.assert_not_called()
+    owner.username = "late-org"
+    dbsession.commit()
+
+    assert _published_ids(shelter_publish, "owner") == [783]
+
+
+def test_shelter_owner_username_cleared_is_skipped(dbsession, shelter_publish):
+    owner = OwnerFactory(ownerid=784, username="taken-org")
+    dbsession.add(owner)
+    dbsession.commit()
+    dbsession.refresh(owner)
+
+    owner.username = None
+    dbsession.commit()
+
+    shelter_publish.assert_not_called()
 
 
 def test_shelter_owner_username_sync(dbsession, mock_configuration, mocker):
