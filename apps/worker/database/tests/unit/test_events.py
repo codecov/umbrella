@@ -189,6 +189,19 @@ def test_shelter_owner_username_set_after_expiry(dbsession, shelter_publish):
     assert _published_ids(shelter_publish, "owner") == [783]
 
 
+def test_shelter_owner_username_unchanged_is_skipped(dbsession, shelter_publish):
+    owner = OwnerFactory(ownerid=785, username="same-org")
+    dbsession.add(owner)
+    dbsession.commit()
+    dbsession.refresh(owner)
+
+    owner.username = "same-org"
+    owner.name = "renamed"
+    dbsession.commit()
+
+    shelter_publish.assert_not_called()
+
+
 def test_shelter_owner_username_cleared_is_skipped(dbsession, shelter_publish):
     owner = OwnerFactory(ownerid=784, username="taken-org")
     dbsession.add(owner)

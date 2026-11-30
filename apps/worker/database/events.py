@@ -156,8 +156,6 @@ def after_update_owner(mapper, connection, target: Owner):
     history = inspect(target).attrs.username.history
     if not history.added or not history.added[0]:
         return
-    if history.deleted and history.deleted[0] == history.added[0]:
-        return
 
     log.info("After owner username update signal", extra={"ownerid": target.ownerid})
     _sync_owner(target)
