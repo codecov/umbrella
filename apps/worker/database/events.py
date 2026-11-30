@@ -73,6 +73,20 @@ def _sync_owner(owner: Owner):
     _publish_shelter_sync("owner", owner.ownerid)
 
 
+@event.listens_for(Owner, "after_insert")
+def after_insert_owner(mapper, connection, target: Owner):
+    if not _is_shelter_enabled():
+        log.debug("Shelter is not enabled, skipping after_insert signal")
+        return
+
+    # Shelter serializes username, so an owner without one can't be synced yet
+    if not target.username:
+        return
+
+    log.info("After owner insert signal", extra={"ownerid": target.ownerid})
+    _sync_owner(target)
+
+
 @event.listens_for(Repository, "after_insert")
 def after_insert_repo(mapper, connection, target: Repository):
     if not _is_shelter_enabled():
