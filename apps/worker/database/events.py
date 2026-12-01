@@ -16,7 +16,7 @@ from shared.plan.change_log import (
 
 _pubsub_publisher = None
 
-_PENDING_OWNER_SYNCS = "shelter_pending_owner_syncs"
+_PENDING_SYNCS = "shelter_pending_syncs"
 
 log = logging.getLogger(__name__)
 
@@ -76,39 +76,42 @@ def _sync_owner(owner: Owner):
     _publish_shelter_sync("owner", owner.ownerid)
 
 
+def _sync_after_commit(target, sync_type: str) -> None:
+    # Shelter keeps retrying ids it can't find, so wait for the insert to commit.
+    # Hold the state rather than the entity so the identity map can still drop it.
+    pending = object_session(target).info.setdefault(_PENDING_SYNCS, [])
+    pending.append((sync_type, inspect(target)))
+
+
 @event.listens_for(Owner, "after_insert")
 def after_insert_owner(mapper, connection, target: Owner):
     if not _is_shelter_enabled():
         log.debug("Shelter is not enabled, skipping after_insert signal")
         return
 
-    state = inspect(target)
     # Shelter serializes username, so an owner without one can't be synced yet
-    if not state.dict.get("username"):
+    if not inspect(target).dict.get("username"):
         return
 
-    # Shelter keeps retrying ids it can't find, so wait for the insert to commit.
-    # Hold the state rather than the owner so the identity map can still drop it.
-    pending = object_session(target).info.setdefault(_PENDING_OWNER_SYNCS, [])
-    pending.append(state)
+    _sync_after_commit(target, "owner")
 
 
 @event.listens_for(Session, "after_commit")
-def publish_pending_owner_syncs(session: Session):
+def publish_pending_syncs(session: Session):
     # after_commit also fires when a savepoint is released
     if session.in_nested_transaction():
         return
 
-    for state in session.info.pop(_PENDING_OWNER_SYNCS, []):
+    for sync_type, state in session.info.pop(_PENDING_SYNCS, []):
         # a rolled back insert loses its identity key
         if state.identity and not state.was_deleted:
-            _publish_shelter_sync("owner", state.identity[0])
+            _publish_shelter_sync(sync_type, state.identity[0])
 
 
 @event.listens_for(Session, "after_transaction_end")
-def discard_pending_owner_syncs(session: Session, transaction):
+def discard_pending_syncs(session: Session, transaction):
     if transaction.parent is None:
-        session.info.pop(_PENDING_OWNER_SYNCS, None)
+        session.info.pop(_PENDING_SYNCS, None)
 
 
 @event.listens_for(Repository, "after_insert")
@@ -117,9 +120,8 @@ def after_insert_repo(mapper, connection, target: Repository):
         log.debug("Shelter is not enabled, skipping after_insert signal")
         return
 
-    # Send to shelter service
     log.info("After insert signal", extra={"repoid": target.repoid})
-    _sync_repo(target)
+    _sync_after_commit(target, "repo")
 
 
 @event.listens_for(Repository, "after_update")

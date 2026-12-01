@@ -54,7 +54,6 @@ def committing_session(engine):
 
 
 def test_shelter_repo_sync(dbsession, shelter_publish):
-    # this triggers the publish via SQLAlchemy events (after_insert)
     repo = RepositoryFactory(
         repoid=91728376,
         name="test-123",
@@ -64,12 +63,6 @@ def test_shelter_repo_sync(dbsession, shelter_publish):
     dbsession.add(repo)
     dbsession.commit()
 
-    shelter_publish.assert_any_call(
-        "projects/test-project-id/topics/test-topic-id",
-        b'{"type": "repo", "sync": "one", "id": 91728376}',
-    )
-    assert len(_published_ids(shelter_publish, "repo")) == 1
-
     # Synchronize object flush for history.deleted to be perceived by sqlalchemy
     dbsession.refresh(repo)
 
@@ -77,25 +70,83 @@ def test_shelter_repo_sync(dbsession, shelter_publish):
     repo.name = "test-456"
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(_published_ids(shelter_publish, "repo")) == 2
+    shelter_publish.assert_called_once_with(
+        "projects/test-project-id/topics/test-topic-id",
+        b'{"type": "repo", "sync": "one", "id": 91728376}',
+    )
 
     # Does not trigger another publish with untracked field
     repo.message = "foo"
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(_published_ids(shelter_publish, "repo")) == 2
+    assert len(_published_ids(shelter_publish, "repo")) == 1
 
     # Triggers call when owner is changed
     repo.author = OwnerFactory(ownerid=456)
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(_published_ids(shelter_publish, "repo")) == 3
+    assert len(_published_ids(shelter_publish, "repo")) == 2
 
     # Triggers call when private is changed
     repo.private = True
     dbsession.commit()
     dbsession.refresh(repo)
-    assert len(_published_ids(shelter_publish, "repo")) == 4
+    assert len(_published_ids(shelter_publish, "repo")) == 3
+
+
+def test_shelter_repo_insert_sync_waits_for_commit(committing_session, shelter_publish):
+    committing_session.add(
+        RepositoryFactory(repoid=91728380, author=OwnerFactory(ownerid=790))
+    )
+    committing_session.flush()
+    assert _published_ids(shelter_publish, "repo") == []
+
+    committing_session.commit()
+    shelter_publish.assert_any_call(
+        "projects/test-project-id/topics/test-topic-id",
+        b'{"type": "repo", "sync": "one", "id": 91728380}',
+    )
+    assert _published_ids(shelter_publish, "repo") == [91728380]
+
+
+def test_shelter_repo_insert_sync_after_repo_is_garbage_collected(
+    committing_session, shelter_publish
+):
+    committing_session.add(
+        RepositoryFactory(repoid=91728381, author=OwnerFactory(ownerid=791))
+    )
+    committing_session.flush()
+    gc.collect()
+
+    committing_session.commit()
+    assert _published_ids(shelter_publish, "repo") == [91728381]
+
+
+def test_shelter_repo_insert_sync_skipped_on_rollback(
+    committing_session, shelter_publish
+):
+    committing_session.add(
+        RepositoryFactory(repoid=91728382, author=OwnerFactory(ownerid=792))
+    )
+    committing_session.flush()
+    committing_session.rollback()
+    committing_session.commit()
+
+    assert _published_ids(shelter_publish, "repo") == []
+
+
+def test_shelter_repo_insert_sync_skipped_on_savepoint_rollback(
+    committing_session, shelter_publish
+):
+    owner = OwnerFactory(ownerid=793)
+    committing_session.add(RepositoryFactory(repoid=91728383, author=owner))
+    savepoint = committing_session.begin_nested()
+    committing_session.add(RepositoryFactory(repoid=91728384, author=owner))
+    committing_session.flush()
+    savepoint.rollback()
+    committing_session.commit()
+
+    assert _published_ids(shelter_publish, "repo") == [91728383]
 
 
 def test_shelter_owner_insert_sync_waits_for_commit(
@@ -270,7 +321,9 @@ def test_shelter_owner_username_sync(dbsession, mock_configuration, mocker):
     }
 
 
-def test_repo_sync_when_shelter_disabled(dbsession, mock_configuration, mocker):
+def test_repo_sync_when_shelter_disabled(
+    committing_session, mock_configuration, mocker
+):
     # this prevents the pubsub SDK from trying to load credentials
     os.environ["PUBSUB_EMULATOR_HOST"] = "localhost"
 
@@ -290,8 +343,8 @@ def test_repo_sync_when_shelter_disabled(dbsession, mock_configuration, mocker):
 
     # Create new repo with shelter disabled
     repo = RepositoryFactory(repoid=91728377, name="test-789")
-    dbsession.add(repo)
-    dbsession.commit()
+    committing_session.add(repo)
+    committing_session.commit()
 
     # Verify no publish was called when shelter is disabled
     publish.assert_not_called()
@@ -412,7 +465,7 @@ def test_no_plan_log_for_unrelated_owner_update(dbsession, caplog):
 
 
 def test_shelter_publish_failure_is_logged_as_error(
-    dbsession, mock_configuration, mocker, monkeypatch, caplog
+    committing_session, mock_configuration, mocker, monkeypatch, caplog
 ):
     monkeypatch.setenv("PUBSUB_EMULATOR_HOST", "localhost")
     mock_configuration.set_params(
@@ -432,8 +485,10 @@ def test_shelter_publish_failure_is_logged_as_error(
     )
     caplog.set_level(logging.ERROR, logger="database.events")
 
-    dbsession.add(RepositoryFactory(repoid=91728380, name="test-publish-failure"))
-    dbsession.commit()
+    committing_session.add(
+        RepositoryFactory(repoid=91728385, name="test-publish-failure")
+    )
+    committing_session.commit()
 
     assert any(
         r.message == "Failed to publish shelter sync message"
