@@ -143,21 +143,29 @@ class GenerateStoredReportTests(TestCase):
     @patch("shared.sales_usage.report_for_owner", return_value="report text")
     def test_stores_the_owner_report(self, mocked):
         owner = OwnerFactory()
-        report = SalesUsageReport.objects.create(owner=owner)
+        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
+        report = SalesUsageReport.objects.create(owner=owner, created_by=requester)
         generate_stored_report(report.id)
         report.refresh_from_db()
         self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
-        self.assertEqual(report.body, "report text")
+        self.assertEqual(
+            report.body,
+            "requested by Ada Lovelace (ada@example.com)\n\nreport text",
+        )
         mocked.assert_called_once_with(owner.ownerid)
 
     @patch("shared.sales_usage.report_for_account", return_value="account total")
     def test_stores_the_account_report(self, mocked):
         account = AccountFactory()
-        report = SalesUsageReport.objects.create(account=account)
+        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
+        report = SalesUsageReport.objects.create(account=account, created_by=requester)
         generate_stored_report(report.id)
         report.refresh_from_db()
         self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
-        self.assertEqual(report.body, "account total")
+        self.assertEqual(
+            report.body,
+            "requested by Ada Lovelace (ada@example.com)\n\naccount total",
+        )
         mocked.assert_called_once_with(account.pk)
 
     @patch("shared.sales_usage.report_for_owner", side_effect=RuntimeError("timed out"))

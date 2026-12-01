@@ -1138,9 +1138,23 @@ def report_for_account(account_id, *, as_of=None, top_n=8):
     return render_loaded(fetched, as_of, top_n)
 
 
+def _requester_line(user):
+    if user is None:
+        return "requested by unknown"
+    if user.name and user.email:
+        who = f"{user.name} ({user.email})"
+    else:
+        who = user.name or user.email or str(user.pk)
+    return f"requested by {who}"
+
+
+def _with_requester(body, user):
+    return f"{_requester_line(user)}\n\n{body}"
+
+
 def generate_stored_report(report_id):
     """Fill one SalesUsageReport. Safe to run again while it is still in progress."""
-    report = SalesUsageReport.objects.get(pk=report_id)
+    report = SalesUsageReport.objects.select_related("created_by").get(pk=report_id)
     if report.status == SalesUsageReport.Status.COMPLETED:
         return
     report.status = SalesUsageReport.Status.IN_PROGRESS
@@ -1155,13 +1169,13 @@ def generate_stored_report(report_id):
     except Exception as exc:
         log.exception(
             "Sales usage report failed",
-            extra={"report_id": report_id},
+            extra={"report_id": report_id, "created_by_id": report.created_by_id},
         )
         report.status = SalesUsageReport.Status.FAILED
         report.error_message = str(exc)[:500]
         report.save(update_fields=["status", "error_message", "updated_at"])
         return
-    report.body = body
+    report.body = _with_requester(body, report.created_by)
     report.status = SalesUsageReport.Status.COMPLETED
     report.error_message = None
     report.save(update_fields=["body", "status", "error_message", "updated_at"])

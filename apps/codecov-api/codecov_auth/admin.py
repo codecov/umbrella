@@ -292,10 +292,14 @@ def queue_sales_usage_report(modeladmin, request, *, owner=None, account=None):
         )
         return existing, False
 
+    user = None
+    user_id = getattr(getattr(request, "user", None), "id", None)
+    if user_id is not None:
+        user = CodecovUser.objects.filter(id=user_id).first()
     report = SalesUsageReport.objects.create(
         owner=owner,
         account=account,
-        created_by=request.user if request.user.is_authenticated else None,
+        created_by=user,
     )
     TaskService().sales_usage_report(report.id)
     url = reverse("admin:codecov_auth_salesusagereport_change", args=[report.pk])
@@ -1764,7 +1768,7 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
         "id",
         "subject",
         "status",
-        "created_by",
+        "requested_by_link",
         "created_at",
         "download_link",
     )
@@ -1776,9 +1780,11 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
         "owner__username__iregex",
         "account__id",
         "account__name__iregex",
+        "created_by__email__iregex",
+        "created_by__name__iregex",
     )
     search_help_text = (
-        "Search by report id, owner id or username, or account id or name"
+        "Search by report id, owner, account, or the staff user who requested it"
     )
     readonly_fields = (
         "id",
@@ -1786,7 +1792,7 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
         "account",
         "status",
         "error_message",
-        "created_by",
+        "requested_by_link",
         "created_at",
         "updated_at",
         "download_link",
@@ -1803,6 +1809,18 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
             url = reverse("admin:codecov_auth_account_change", args=[obj.account_id])
             return format_html('<a href="{}">{}</a>', url, obj.account.name)
         return "-"
+
+    @admin.display(description="Requested by")
+    def requested_by_link(self, obj):
+        user = obj.created_by
+        if user is None:
+            return "-"
+        if user.name and user.email:
+            label = f"{user.name} ({user.email})"
+        else:
+            label = user.name or user.email or user.pk
+        url = reverse("admin:codecov_auth_user_change", args=[user.pk])
+        return format_html('<a href="{}">{}</a>', url, label)
 
     @admin.display(description="Download")
     def download_link(self, obj):
