@@ -1,7 +1,7 @@
 import unittest
 from datetime import UTC, datetime
 
-from codecov_auth.services.sales_usage import (
+from shared.sales_usage import (
     MONTHLY_SQL,
     RECENT_SQL,
     build_recent,

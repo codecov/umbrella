@@ -6,9 +6,14 @@ partition a rolling six-month filter already opens, and the oldest month is
 complete for a 3-month comparison.
 """
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 from django.db import connection, transaction
+
+from shared.django_apps.codecov_auth.models import SalesUsageReport
+
+log = logging.getLogger(__name__)
 
 HISTORY_MONTHS = 6
 DIRECTION_PCT = 10
@@ -1131,6 +1136,35 @@ def report_for_account(account_id, *, as_of=None, top_n=8):
     as_of = _coerce_as_of(as_of)
     fetched = load(None, as_of, top_n, account_id=account_id)
     return render_loaded(fetched, as_of, top_n)
+
+
+def generate_stored_report(report_id):
+    """Fill one SalesUsageReport. Safe to run again while it is still in progress."""
+    report = SalesUsageReport.objects.get(pk=report_id)
+    if report.status == SalesUsageReport.Status.COMPLETED:
+        return
+    report.status = SalesUsageReport.Status.IN_PROGRESS
+    report.save(update_fields=["status", "updated_at"])
+    try:
+        if report.owner_id is not None:
+            body = report_for_owner(report.owner_id)
+        elif report.account_id is not None:
+            body = report_for_account(report.account_id)
+        else:
+            raise SalesUsageError("report has no owner or account")
+    except Exception as exc:
+        log.exception(
+            "Sales usage report failed",
+            extra={"report_id": report_id},
+        )
+        report.status = SalesUsageReport.Status.FAILED
+        report.error_message = str(exc)[:500]
+        report.save(update_fields=["status", "error_message", "updated_at"])
+        return
+    report.body = body
+    report.status = SalesUsageReport.Status.COMPLETED
+    report.error_message = None
+    report.save(update_fields=["body", "status", "error_message", "updated_at"])
 
 
 def load(owner_id, as_of, top_n, *, account_id=None):
