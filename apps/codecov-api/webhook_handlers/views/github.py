@@ -5,6 +5,7 @@ from hashlib import sha1, sha256
 from typing import Literal
 
 import sentry_sdk
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
@@ -18,6 +19,7 @@ from codecov_auth.models import (
     GITHUB_APP_INSTALLATION_DEFAULT_NAME,
     GithubAppInstallation,
     Owner,
+    Session,
 )
 from core.models import Branch, Commit, Pull, Repository
 from services.billing import BillingService
@@ -171,7 +173,11 @@ class GithubWebhookHandler(APIView):
         return Response(data="pong")
 
     def repository(self, request, *args, **kwargs):
-        action, repo = request.data.get("action"), self._get_repo(request)
+        action = request.data.get("action")
+        if action == "transferred":
+            return self._repository_transferred(request)
+
+        repo = self._get_repo(request)
         if action == "publicized":
             # Public repos are not billed. activated=False with active still
             # true is the pair upload rejects.
@@ -205,6 +211,109 @@ class GithubWebhookHandler(APIView):
                 f"Unknown repository action: {action}", extra={"repoid": repo.repoid}
             )
         return Response()
+
+    def _repository_transferred(self, request):
+        repo_data = request.data.get("repository", {})
+        repo_service_id = repo_data.get("id")
+        owner_data = repo_data.get("owner", {})
+        owner_service_id, owner_login = owner_data.get("id"), owner_data.get("login")
+        if not (repo_service_id and owner_service_id and owner_login):
+            self._inc_err("invalid_payload")
+            return Response(status=status.HTTP_400_BAD_REQUEST)
+
+        # A sync may already have created a duplicate under the new owner, so the
+        # source is the oldest live row under any other owner
+        repo = (
+            Repository.objects.filter(
+                author__service=self.service_name,
+                service_id=repo_service_id,
+                deleted=False,
+            )
+            .exclude(author__service_id=owner_service_id)
+            .order_by("repoid")
+            .first()
+        )
+        if repo is None:
+            # Already moved, or new to Codecov and created if the owner uses the app
+            self._get_repo(request)
+            return Response()
+
+        new_owner = self._get_or_update_transfer_owner(owner_service_id, owner_login)
+        new_name = repo_data.get("name") or repo.name
+        # The installation sync inserts its own row for repos it can't find under
+        # the new owner, so empty colliding rows are expected and can be replaced
+        colliding = list(
+            Repository.objects.filter(author=new_owner).filter(
+                Q(service_id=repo.service_id) | Q(name=new_name)
+            )
+        )
+        if Commit.objects.filter(repository__in=colliding).exists():
+            log.warning(
+                "Cannot transfer repository, new owner already has a conflicting repository",
+                extra={
+                    "repoid": repo.repoid,
+                    "new_ownerid": new_owner.ownerid,
+                    "colliding_repoids": [r.repoid for r in colliding],
+                },
+            )
+            self._inc_err("transfer_conflict")
+            return Response()
+
+        old_ownerid = repo.author_id
+        with transaction.atomic():
+            for colliding_repo in colliding:
+                self._park_replaced_repo(colliding_repo)
+            repo.author = new_owner
+            repo.name = new_name
+            repo.save(update_fields=["author", "name", "updatestamp"])
+        log.info(
+            "Repository transferred",
+            extra={
+                "repoid": repo.repoid,
+                "old_ownerid": old_ownerid,
+                "new_ownerid": new_owner.ownerid,
+                "replaced_repoids": [r.repoid for r in colliding],
+                "github_webhook_event": self.event,
+            },
+        )
+        return Response()
+
+    def _park_replaced_repo(self, repo: Repository) -> None:
+        # Saving (not deleting) re-syncs Shelter, which moves the doc off the slug
+        repo.deleted = True
+        repo.active = False
+        repo.activated = False
+        repo.name = f"{repo.name}-replaced-{repo.repoid}"
+        repo.service_id = f"{repo.service_id}-replaced-{repo.repoid}"
+        repo.save(
+            update_fields=["deleted", "active", "activated", "name", "service_id"]
+        )
+
+    def _get_or_update_transfer_owner(self, service_id, username) -> Owner:
+        # GitHub logins can be reused, so free this one from any stale owner first
+        stale_owner = (
+            Owner.objects.filter(service=self.service_name, username=username)
+            .exclude(service_id=service_id)
+            .first()
+        )
+        if stale_owner:
+            log.warning(
+                "Username already exists for another owner, clearing it",
+                extra={"other_ownerid": stale_owner.ownerid, "username": username},
+            )
+            stale_owner.username = None
+            stale_owner.save(update_fields=["username"])
+            Session.objects.filter(owner=stale_owner).delete()
+
+        owner, created = Owner.objects.get_or_create(
+            service=self.service_name,
+            service_id=service_id,
+            defaults={"username": username, "createstamp": timezone.now()},
+        )
+        if not created and owner.username != username:
+            owner.username = username
+            owner.save(update_fields=["username"])
+        return owner
 
     def delete(self, request, *args, **kwargs):
         ref_type = request.data.get("ref_type", "")

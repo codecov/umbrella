@@ -267,3 +267,34 @@ def test_no_plan_log_for_unrelated_owner_update(dbsession, caplog):
     dbsession.flush()
 
     assert _plan_change_records(caplog) == []
+
+
+def test_shelter_publish_failure_is_logged_as_error(
+    dbsession, mock_configuration, mocker, monkeypatch, caplog
+):
+    monkeypatch.setenv("PUBSUB_EMULATOR_HOST", "localhost")
+    mock_configuration.set_params(
+        {
+            "setup": {
+                "shelter": {
+                    "pubsub_project_id": "test-project-id",
+                    "sync_repo_topic_id": "test-topic-id",
+                    "enabled": True,
+                }
+            }
+        }
+    )
+    mocker.patch(
+        "google.cloud.pubsub_v1.PublisherClient.publish",
+        side_effect=RuntimeError("unavailable"),
+    )
+    caplog.set_level(logging.ERROR, logger="database.events")
+
+    dbsession.add(RepositoryFactory(repoid=91728380, name="test-publish-failure"))
+    dbsession.commit()
+
+    assert any(
+        r.message == "Failed to publish shelter sync message"
+        and r.levelno == logging.ERROR
+        for r in caplog.records
+    )
