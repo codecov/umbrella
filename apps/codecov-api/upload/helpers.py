@@ -61,6 +61,8 @@ is_pull_noted_in_branch = re.compile(r".*(pull|pr)\/(\d+).*")
 # Username is alphanumeric with '_' and '-'
 _valid_azure_server_uri = r"^https?(?:://|%3A%2F%2F)(?:dev.azure.com(?:/|%2F)[a-zA-Z0-9_-]+(?:/|%2F)|[a-zA-Z0-9_-]+.visualstudio.com(?:/|%2F))$"
 
+WRAPPER_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+
 log = logging.getLogger(__name__)
 redis = get_redis_connection()
 
@@ -838,7 +840,20 @@ def get_cli_uploader_string(request: Request) -> str | None:
     :return: The CLI uploader string if present, None otherwise.
     """
     if is_cli_request(request):
-        return f"{CLI_UPLOADER}-{request.data.get('version')}".strip("-")
+        uploader = f"{CLI_UPLOADER}-{request.data.get('version')}".strip("-")
+        wrapper = get_cli_wrapper(request)
+        return f"{wrapper}-{uploader}" if wrapper else uploader
+    return None
+
+
+def get_cli_wrapper(request: Request) -> str | None:
+    """Return the wrapper identifier the CLI reports in `cli_args`, if valid."""
+    cli_args = request.data.get("cli_args")
+    if not isinstance(cli_args, dict):
+        return None
+    wrapper = cli_args.get("wrapper")
+    if isinstance(wrapper, str) and WRAPPER_PATTERN.fullmatch(wrapper):
+        return wrapper
     return None
 
 

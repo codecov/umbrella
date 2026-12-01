@@ -31,6 +31,7 @@ from shared.upload.utils import insert_coverage_measurement
 from upload.helpers import (
     check_commit_upload_constraints,
     determine_repo_for_upload,
+    get_cli_uploader_string,
     ghapp_installation_id_to_use,
     try_to_get_best_possible_bot_token,
     upload_breadcrumb_context,
@@ -472,3 +473,38 @@ def test_upload_breadcrumb_context_with_exception(mocker):
             error_text=repr(exc.value),
         ),
     )
+
+
+@pytest.mark.parametrize(
+    "data, expected",
+    [
+        ({}, None),
+        ({"cli_args": "blah", "version": "1.2.3"}, "codecov-cli-1.2.3"),
+        (
+            {"cli_args": {"verbose": True}, "version": "1.2.3"},
+            "codecov-cli-1.2.3",
+        ),
+        (
+            {"cli_args": {"wrapper": None}, "version": "1.2.3"},
+            "codecov-cli-1.2.3",
+        ),
+        (
+            {
+                "cli_args": {"wrapper": "codecov-action-7.1.1"},
+                "version": "1.2.3",
+            },
+            "codecov-action-7.1.1-codecov-cli-1.2.3",
+        ),
+        (
+            {"cli_args": {"wrapper": "bad wrapper!"}, "version": "1.2.3"},
+            "codecov-cli-1.2.3",
+        ),
+        (
+            {"cli_args": {"wrapper": "a" * 65}, "version": "1.2.3"},
+            "codecov-cli-1.2.3",
+        ),
+    ],
+)
+def test_get_cli_uploader_string(data, expected):
+    request = type("Request", (), {"data": data})()
+    assert get_cli_uploader_string(request) == expected
