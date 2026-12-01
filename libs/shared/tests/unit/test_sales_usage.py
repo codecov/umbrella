@@ -1,9 +1,10 @@
 import unittest
 from datetime import UTC, datetime
 
-from codecov_auth.services.sales_usage import (
+from shared.sales_usage import (
     MONTHLY_SQL,
     RECENT_SQL,
+    _with_requester,
     build_recent,
     build_report,
     build_trend,
@@ -266,6 +267,19 @@ class ReportTests(unittest.TestCase):
             8,
         )
         self.assertEqual(text, "account Acme Account  9\n\nno organizations")
+
+
+class RequesterTests(unittest.TestCase):
+    def test_stored_report_names_the_requester(self):
+        user = type("User", (), {"name": "Ada", "email": "ada@example.com", "pk": 3})()
+        text = _with_requester("github/acme", user)
+        self.assertTrue(text.startswith("requested by Ada (ada@example.com)\n\n"))
+        self.assertIn("github/acme", text)
+
+    def test_missing_requester_is_explicit(self):
+        self.assertTrue(
+            _with_requester("github/acme", None).startswith("requested by unknown\n")
+        )
 
 
 class QueryTests(unittest.TestCase):

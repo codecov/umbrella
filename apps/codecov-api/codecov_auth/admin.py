@@ -6,12 +6,13 @@ import django.forms as forms
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
-from django.contrib.admin.models import LogEntry
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.utils import unquote
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.forms import CheckboxInput, Textarea
-from django.http import Http404, HttpRequest
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
@@ -51,6 +52,7 @@ from shared.django_apps.codecov_auth.models import (
     OwnerExport,
     OwnerToBeDeleted,
     Plan,
+    SalesUsageReport,
     Service,
     StripeBilling,
     Tier,
@@ -263,6 +265,53 @@ def export_owner_data(self, request, queryset):
 
 
 export_owner_data.short_description = "Export owner data (SQL dumps + archives)"
+
+
+def queue_sales_usage_report(modeladmin, request, *, owner=None, account=None):
+    """Queue a background report. Returns the row and whether this call created it."""
+    filters = {
+        "status__in": [
+            SalesUsageReport.Status.PENDING,
+            SalesUsageReport.Status.IN_PROGRESS,
+        ]
+    }
+    if owner is not None:
+        filters["owner"] = owner
+    else:
+        filters["account"] = account
+    existing = SalesUsageReport.objects.filter(**filters).first()
+    if existing:
+        url = reverse("admin:codecov_auth_salesusagereport_change", args=[existing.pk])
+        modeladmin.message_user(
+            request,
+            format_html(
+                'A sales usage report is already running. <a href="{}">View it</a>.',
+                url,
+            ),
+            level=messages.WARNING,
+        )
+        return existing, False
+
+    user = None
+    user_id = getattr(getattr(request, "user", None), "id", None)
+    if user_id is not None:
+        user = CodecovUser.objects.filter(id=user_id).first()
+    report = SalesUsageReport.objects.create(
+        owner=owner,
+        account=account,
+        created_by=user,
+    )
+    TaskService().sales_usage_report(report.id)
+    url = reverse("admin:codecov_auth_salesusagereport_change", args=[report.pk])
+    modeladmin.message_user(
+        request,
+        format_html(
+            'Sales usage report queued. <a href="{}">Download it</a> when it finishes.',
+            url,
+        ),
+        level=messages.SUCCESS,
+    )
+    return report, True
 
 
 def regenerate_support_pin(self, request, queryset):
@@ -682,7 +731,12 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
     search_fields = ("name__iregex", "id")
     search_help_text = "Search by name (can use regex), or id (exact)"
     inlines = [OwnerOrgInline, StripeBillingInline, InvoiceBillingInline]
-    actions = ["seat_check", "link_users_to_account", "deactivate_stale_users"]
+    actions = [
+        "seat_check",
+        "link_users_to_account",
+        "deactivate_stale_users",
+        "sales_usage_report",
+    ]
 
     readonly_fields = ["id", "created_at", "updated_at", "users"]
 
@@ -828,6 +882,26 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
                     },
                 )
 
+    @admin.action(description="Sales usage report")
+    def sales_usage_report(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(
+                request, "Select exactly one account.", level=messages.ERROR
+            )
+            return
+        account = queryset.first()
+        _report, created = queue_sales_usage_report(self, request, account=account)
+        if not created:
+            return
+        LogEntry.objects.log_action(
+            user_id=request.user.pk,
+            content_type_id=ContentType.objects.get_for_model(account).pk,
+            object_id=str(account.pk),
+            object_repr=str(account),
+            action_flag=CHANGE,
+            change_message="Sales usage report queued",
+        )
+
 
 @admin.register(Owner)
 class OwnerAdmin(AdminMixin, admin.ModelAdmin):
@@ -860,6 +934,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
         refresh_owner,
         export_owner_data,
         regenerate_support_pin,
+        "sales_usage_report",
     ]
     autocomplete_fields = ("bot", "account")
     inlines = [OrgUploadTokenInline]
@@ -1270,6 +1345,19 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
 
         return form
 
+    @admin.action(description="Sales usage report")
+    def sales_usage_report(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(
+                request, "Select exactly one owner.", level=messages.ERROR
+            )
+            return
+        owner = queryset.first()
+        report, created = queue_sales_usage_report(self, request, owner=owner)
+        if created:
+            History.log(owner, "Sales usage report queued", request.user)
+        return None
+
     def get_actions(self, request):
         actions = super().get_actions(request)
         # The "Regenerate support PIN" action is only available to staff users.
@@ -1672,6 +1760,104 @@ class OwnerExportAdmin(AdminMixin, admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return True
+
+
+@admin.register(SalesUsageReport)
+class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
+    list_display = (
+        "id",
+        "subject",
+        "status",
+        "requested_by_link",
+        "created_at",
+        "download_link",
+    )
+    list_filter = ("status",)
+    list_select_related = ("owner", "account", "created_by")
+    search_fields = (
+        "id",
+        "owner__ownerid",
+        "owner__username__iregex",
+        "account__id",
+        "account__name__iregex",
+        "created_by__email__iregex",
+        "created_by__name__iregex",
+    )
+    search_help_text = (
+        "Search by report id, owner, account, or the staff user who requested it"
+    )
+    readonly_fields = (
+        "id",
+        "owner",
+        "account",
+        "status",
+        "error_message",
+        "requested_by_link",
+        "created_at",
+        "updated_at",
+        "download_link",
+    )
+    fields = readonly_fields
+
+    @admin.display(description="Subject")
+    def subject(self, obj):
+        if obj.owner_id:
+            url = reverse("admin:codecov_auth_owner_change", args=[obj.owner_id])
+            label = obj.owner.username or obj.owner_id
+            return format_html('<a href="{}">{}</a>', url, label)
+        if obj.account_id:
+            url = reverse("admin:codecov_auth_account_change", args=[obj.account_id])
+            return format_html('<a href="{}">{}</a>', url, obj.account.name)
+        return "-"
+
+    @admin.display(description="Requested by")
+    def requested_by_link(self, obj):
+        user = obj.created_by
+        if user is None:
+            return "-"
+        if user.name and user.email:
+            label = f"{user.name} ({user.email})"
+        else:
+            label = user.name or user.email or user.pk
+        url = reverse("admin:codecov_auth_user_change", args=[user.pk])
+        return format_html('<a href="{}">{}</a>', url, label)
+
+    @admin.display(description="Download")
+    def download_link(self, obj):
+        if obj.status != SalesUsageReport.Status.COMPLETED or not obj.body:
+            return "-"
+        url = reverse("admin:codecov_auth_salesusagereport_download", args=[obj.pk])
+        return format_html('<a href="{}">Download</a>', url)
+
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/download/",
+                self.admin_site.admin_view(self.download_view),
+                name="codecov_auth_salesusagereport_download",
+            ),
+            *super().get_urls(),
+        ]
+
+    def download_view(self, request, object_id):
+        report = self.get_object(request, unquote(object_id))
+        if (
+            report is None
+            or report.status != SalesUsageReport.Status.COMPLETED
+            or not report.body
+        ):
+            raise Http404
+        response = HttpResponse(report.body, content_type="text/plain; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="sales-usage-report-{report.pk}.txt"'
+        )
+        return response
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(OwnerToBeDeleted)

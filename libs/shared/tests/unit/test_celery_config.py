@@ -88,6 +88,10 @@ def test_celery_config():
             "app.tasks.export_owner.ExportOwnerFinalize",
             TaskConfigGroup.export_owner.value,
         ),
+        (
+            "app.tasks.export_owner.SalesUsageReport",
+            TaskConfigGroup.export_owner.value,
+        ),
         ("app.tasks.flush_repo.FlushRepo", TaskConfigGroup.flush_repo.value),
         ("app.tasks.sync_plans.SyncPlans", TaskConfigGroup.sync_plans.value),
         (
