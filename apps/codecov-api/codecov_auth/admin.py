@@ -6,8 +6,9 @@ import django.forms as forms
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
-from django.contrib.admin.models import LogEntry
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.utils import unquote
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.forms import CheckboxInput, Textarea
@@ -726,7 +727,12 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
     search_fields = ("name__iregex", "id")
     search_help_text = "Search by name (can use regex), or id (exact)"
     inlines = [OwnerOrgInline, StripeBillingInline, InvoiceBillingInline]
-    actions = ["seat_check", "link_users_to_account", "deactivate_stale_users"]
+    actions = [
+        "seat_check",
+        "link_users_to_account",
+        "deactivate_stale_users",
+        "sales_usage_report",
+    ]
 
     readonly_fields = ["id", "created_at", "updated_at", "users"]
 
@@ -871,6 +877,26 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
                         "account_id": account.id,
                     },
                 )
+
+    @admin.action(description="Sales usage report")
+    def sales_usage_report(self, request, queryset):
+        if queryset.count() != 1:
+            self.message_user(
+                request, "Select exactly one account.", level=messages.ERROR
+            )
+            return
+        account = queryset.first()
+        _report, created = queue_sales_usage_report(self, request, account=account)
+        if not created:
+            return
+        LogEntry.objects.log_action(
+            user_id=request.user.pk,
+            content_type_id=ContentType.objects.get_for_model(account).pk,
+            object_id=str(account.pk),
+            object_repr=str(account),
+            action_flag=CHANGE,
+            change_message="Sales usage report queued",
+        )
 
 
 @admin.register(Owner)

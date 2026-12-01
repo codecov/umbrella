@@ -6,7 +6,11 @@ from django.test import TestCase
 from django.urls import reverse
 
 from codecov_auth.models import SalesUsageReport
-from shared.django_apps.codecov_auth.tests.factories import OwnerFactory, UserFactory
+from shared.django_apps.codecov_auth.tests.factories import (
+    AccountFactory,
+    OwnerFactory,
+    UserFactory,
+)
 from shared.sales_usage import generate_stored_report
 
 
@@ -64,6 +68,46 @@ class SalesUsageOwnerActionTests(TestCase):
         mocked_task.assert_not_called()
 
 
+class SalesUsageAccountActionTests(TestCase):
+    def setUp(self):
+        self.staff_user = UserFactory(is_staff=True)
+        self.client.force_login(user=self.staff_user)
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_one_account_queues_a_report(self, mocked_task):
+        account = AccountFactory()
+        response = self.client.post(
+            reverse("admin:codecov_auth_account_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [account.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        report = SalesUsageReport.objects.get()
+        self.assertEqual(report.account_id, account.pk)
+        self.assertIsNone(report.owner_id)
+        self.assertEqual(report.status, SalesUsageReport.Status.PENDING)
+        mocked_task.assert_called_once_with(report.id)
+        self.assertTrue(
+            LogEntry.objects.filter(
+                object_id=str(account.pk),
+                change_message="Sales usage report queued",
+            ).exists()
+        )
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_many_accounts_do_not_queue(self, mocked_task):
+        accounts = [AccountFactory(), AccountFactory()]
+        response = self.client.post(
+            reverse("admin:codecov_auth_account_changelist"),
+            {
+                "action": "sales_usage_report",
+                ACTION_CHECKBOX_NAME: [account.pk for account in accounts],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(SalesUsageReport.objects.count(), 0)
+        mocked_task.assert_not_called()
+
+
 class SalesUsageDownloadTests(TestCase):
     def setUp(self):
         self.staff_user = UserFactory(is_staff=True)
@@ -105,6 +149,16 @@ class GenerateStoredReportTests(TestCase):
         self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
         self.assertEqual(report.body, "report text")
         mocked.assert_called_once_with(owner.ownerid)
+
+    @patch("shared.sales_usage.report_for_account", return_value="account total")
+    def test_stores_the_account_report(self, mocked):
+        account = AccountFactory()
+        report = SalesUsageReport.objects.create(account=account)
+        generate_stored_report(report.id)
+        report.refresh_from_db()
+        self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
+        self.assertEqual(report.body, "account total")
+        mocked.assert_called_once_with(account.pk)
 
     @patch("shared.sales_usage.report_for_owner", side_effect=RuntimeError("timed out"))
     def test_records_a_failure(self, _mocked):
