@@ -70,6 +70,7 @@ RUN apt-get update \
     && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
     perl-base=5.36.0-7+deb12u4 \
+    zlib1g \
     libpam0g \
     libpam-modules \
     libpam-modules-bin \
