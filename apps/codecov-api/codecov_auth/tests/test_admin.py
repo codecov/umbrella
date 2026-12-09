@@ -460,6 +460,55 @@ class OwnerAdminTest(TestCase):
         ).exists()
 
     @patch("codecov_auth.services.org_members._fetch_github_member_ids")
+    def test_resync_members_confirm_reports_verification_error(self, mock_fetch):
+        org, _, stale, _ = self._resync_members_fixture()
+        mock_fetch.side_effect = OrgMembersCheckError(
+            "acme-org: GitHub returned 403 when listing members"
+        )
+
+        response = self.client.post(
+            reverse("admin:codecov_auth_owner_changelist"),
+            {
+                "action": "resync_members",
+                ACTION_CHECKBOX_NAME: [org.pk],
+                "confirm_resync_members": "Remove selected members",
+                "remove_member": [f"{org.ownerid}:{stale.ownerid}"],
+            },
+            follow=True,
+        )
+
+        messages = [str(m) for m in response.context["messages"]]
+        assert messages == ["acme-org: GitHub returned 403 when listing members"]
+        stale.refresh_from_db()
+        assert org.ownerid in stale.organizations
+
+    @patch("codecov_auth.services.org_members._fetch_github_member_ids")
+    def test_resync_members_confirm_skips_members_no_longer_stale(self, mock_fetch):
+        org, current, stale, _ = self._resync_members_fixture()
+        mock_fetch.return_value = GithubMembers(
+            ids={str(current.service_id), str(stale.service_id)},
+            verified_by="GitHub App",
+        )
+
+        response = self.client.post(
+            reverse("admin:codecov_auth_owner_changelist"),
+            {
+                "action": "resync_members",
+                ACTION_CHECKBOX_NAME: [org.pk],
+                "confirm_resync_members": "Remove selected members",
+                "remove_member": [f"{org.ownerid}:{stale.ownerid}"],
+            },
+            follow=True,
+        )
+
+        messages = [str(m) for m in response.context["messages"]]
+        assert messages == [
+            "acme-org: none of the selected members were still stale, nothing removed"
+        ]
+        stale.refresh_from_db()
+        assert org.ownerid in stale.organizations
+
+    @patch("codecov_auth.services.org_members._fetch_github_member_ids")
     def test_resync_members_confirm_ignores_malformed_selection(self, mock_fetch):
         org, current, stale, _ = self._resync_members_fixture()
         mock_fetch.return_value = GithubMembers(
