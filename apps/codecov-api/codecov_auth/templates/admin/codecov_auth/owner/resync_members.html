@@ -1,0 +1,70 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Resync members</h1>
+
+<p>
+  These users are listed in Codecov for the selected organizations but are no longer members on GitHub.
+  Removing a user drops the organization from their Codecov account and from the organization's admins.
+  Users who hold a seat are also deactivated and are unchecked by default.
+</p>
+
+{% for error in errors %}
+  <p class="errornote">{{ error }}</p>
+{% endfor %}
+
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="resync_members">
+  {% for org in orgs %}
+    <input type="hidden" name="{{ action_checkbox_name }}" value="{{ org.pk }}">
+  {% endfor %}
+
+  {% for report in reports %}
+    <h2>{{ report.org.username }} (ownerid {{ report.org.ownerid }})</h2>
+    <p>
+      {{ report.github_member_count }} member(s) on GitHub, checked via {{ report.verified_by }}.
+      {% if report.unverifiable_count %}
+        {{ report.unverifiable_count }} Codecov user(s) have no service id and were not checked.
+      {% endif %}
+    </p>
+    {% if report.stale %}
+      <table>
+        <thead>
+          <tr>
+            <th>Remove</th>
+            <th>Username</th>
+            <th>Ownerid</th>
+            <th>GitHub id</th>
+            <th>Activated (seat)</th>
+            <th>Org admin</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for member in report.stale %}
+            <tr>
+              <td>
+                <input type="checkbox" name="remove_member"
+                       value="{{ report.org.ownerid }}:{{ member.owner.ownerid }}"
+                       {% if not member.activated %}checked{% endif %}>
+              </td>
+              <td>{{ member.owner.username }}</td>
+              <td>{{ member.owner.ownerid }}</td>
+              <td>{{ member.owner.service_id }}</td>
+              <td>{{ member.activated|yesno:"Yes,No" }}</td>
+              <td>{{ member.is_admin|yesno:"Yes,No" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>Every Codecov member of this organization is still a member on GitHub.</p>
+    {% endif %}
+  {% endfor %}
+
+  {% if has_stale %}
+    <input type="submit" name="confirm_resync_members" value="Remove selected members" class="default">
+  {% endif %}
+  <a href="{% url 'admin:codecov_auth_owner_changelist' %}" class="button cancel-link">Cancel</a>
+</form>
+{% endblock %}

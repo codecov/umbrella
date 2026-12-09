@@ -34,6 +34,11 @@ from codecov_auth.models import (
     User,
 )
 from codecov_auth.services.org_level_token_service import OrgLevelTokenService
+from codecov_auth.services.org_members import (
+    OrgMembersCheckError,
+    find_stale_members,
+    remove_stale_members,
+)
 from codecov_auth.services.owner_reconnect import (
     build_reconnect_preview,
 )
@@ -182,6 +187,94 @@ def refresh_owner(self, request, queryset):
 
 
 refresh_owner.short_description = "Sync repos and teams for the selected owner"
+
+RESYNC_MEMBERS_MAX_OWNERS = 10
+RESYNC_MEMBERS_TEMPLATE = "admin/codecov_auth/owner/resync_members.html"
+
+
+def _parse_member_selection(post) -> dict[int, set[int]]:
+    """Parses `<org ownerid>:<user ownerid>` checkbox values into {org: {users}}."""
+    selection: dict[int, set[int]] = {}
+    for value in post.getlist("remove_member"):
+        try:
+            org_id, user_id = (int(part) for part in value.split(":"))
+        except ValueError:
+            continue
+        selection.setdefault(org_id, set()).add(user_id)
+    return selection
+
+
+def resync_members(self, request, queryset):
+    if queryset.count() > RESYNC_MEMBERS_MAX_OWNERS:
+        self.message_user(
+            request,
+            f"Select at most {RESYNC_MEMBERS_MAX_OWNERS} owner(s) to resync members for.",
+            level=messages.ERROR,
+        )
+        return
+
+    if "confirm_resync_members" in request.POST:
+        selection = _parse_member_selection(request.POST)
+        for org in queryset:
+            selected_ids = selection.get(org.ownerid, set())
+            if not selected_ids:
+                continue
+            try:
+                removed = remove_stale_members(org, selected_ids)
+            except OrgMembersCheckError as e:
+                self.message_user(request, str(e), level=messages.ERROR)
+                continue
+
+            if not removed:
+                self.message_user(
+                    request,
+                    f"{org.username}: none of the selected members were still stale, nothing removed",
+                    level=messages.WARNING,
+                )
+                continue
+
+            removed_usernames = ", ".join(
+                f"{member.owner.username} ({member.owner.ownerid})"
+                for member in removed
+            )
+            History.log(
+                org,
+                f"Resync members: removed users no longer in the GitHub org: {removed_usernames}",
+                request.user,
+            )
+            self.message_user(
+                request,
+                f"{org.username}: removed {len(removed)} member(s) no longer in the GitHub org",
+            )
+        return redirect(request.get_full_path())
+
+    reports = []
+    errors = []
+    for org in queryset:
+        try:
+            reports.append(find_stale_members(org))
+        except OrgMembersCheckError as e:
+            errors.append(str(e))
+
+    return render(
+        request,
+        RESYNC_MEMBERS_TEMPLATE,
+        context={
+            **self.admin_site.each_context(request),
+            "title": "Resync members",
+            "opts": self.model._meta,
+            "action_checkbox_name": ACTION_CHECKBOX_NAME,
+            "orgs": queryset,
+            "reports": reports,
+            "errors": errors,
+            "has_stale": any(report.stale for report in reports),
+        },
+    )
+
+
+resync_members.short_description = (
+    "Resync members (remove users no longer in the GitHub org)"
+)
 
 
 def export_owner_data(self, request, queryset):
@@ -858,6 +951,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
         impersonate_owner,
         extend_trial,
         refresh_owner,
+        resync_members,
         export_owner_data,
         regenerate_support_pin,
     ]
