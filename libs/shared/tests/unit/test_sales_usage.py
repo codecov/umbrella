@@ -1,13 +1,24 @@
 import unittest
 from datetime import UTC, datetime
+from unittest.mock import patch
 
-from codecov_auth.services.sales_usage import (
+from django.test import TestCase
+
+from shared.django_apps.codecov_auth.models import SalesUsageReport
+from shared.django_apps.codecov_auth.tests.factories import (
+    AccountFactory,
+    OwnerFactory,
+    UserFactory,
+)
+from shared.sales_usage import (
     MONTHLY_SQL,
     RECENT_SQL,
+    _with_requester,
     build_recent,
     build_report,
     build_trend,
     direction,
+    generate_stored_report,
     history_start,
     render,
     render_loaded,
@@ -266,6 +277,88 @@ class ReportTests(unittest.TestCase):
             8,
         )
         self.assertEqual(text, "account Acme Account  9\n\nno organizations")
+
+
+class RequesterTests(unittest.TestCase):
+    def test_stored_report_names_the_requester(self):
+        user = type("User", (), {"name": "Ada", "email": "ada@example.com", "pk": 3})()
+        text = _with_requester("github/acme", user)
+        self.assertTrue(text.startswith("requested by Ada (ada@example.com)\n\n"))
+        self.assertIn("github/acme", text)
+
+    def test_missing_requester_is_explicit(self):
+        self.assertTrue(
+            _with_requester("github/acme", None).startswith("requested by unknown\n")
+        )
+
+    def test_requester_falls_back_to_the_user_id(self):
+        user = type("User", (), {"name": None, "email": None, "pk": 3})()
+        self.assertTrue(
+            _with_requester("github/acme", user).startswith("requested by 3\n")
+        )
+
+
+class GenerateStoredReportTests(TestCase):
+    @patch("shared.sales_usage.report_for_owner", return_value="report text")
+    def test_stores_the_owner_report(self, mocked):
+        owner = OwnerFactory()
+        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
+        report = SalesUsageReport.objects.create(owner=owner, created_by=requester)
+        generate_stored_report(report.id)
+        report.refresh_from_db()
+        self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
+        self.assertEqual(
+            report.body,
+            "requested by Ada Lovelace (ada@example.com)\n\nreport text",
+        )
+        mocked.assert_called_once_with(owner.ownerid)
+
+    @patch("shared.sales_usage.report_for_account", return_value="account total")
+    def test_stores_the_account_report(self, mocked):
+        account = AccountFactory()
+        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
+        report = SalesUsageReport.objects.create(account=account, created_by=requester)
+        generate_stored_report(report.id)
+        report.refresh_from_db()
+        self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
+        self.assertEqual(
+            report.body,
+            "requested by Ada Lovelace (ada@example.com)\n\naccount total",
+        )
+        mocked.assert_called_once_with(account.pk)
+
+    @patch("shared.sales_usage.report_for_owner", side_effect=RuntimeError("timed out"))
+    def test_records_a_failure(self, _mocked):
+        report = SalesUsageReport.objects.create(owner=OwnerFactory())
+        generate_stored_report(report.id)
+        report.refresh_from_db()
+        self.assertEqual(report.status, SalesUsageReport.Status.FAILED)
+        self.assertIn("timed out", report.error_message)
+        self.assertIsNone(report.body)
+
+    @patch("shared.sales_usage.report_for_owner")
+    def test_completed_report_is_not_regenerated(self, mocked):
+        report = SalesUsageReport.objects.create(
+            owner=OwnerFactory(),
+            status=SalesUsageReport.Status.COMPLETED,
+            body="existing report",
+        )
+        generate_stored_report(report.id)
+        report.refresh_from_db()
+        self.assertEqual(report.body, "existing report")
+        mocked.assert_not_called()
+
+    def test_missing_subject_records_a_failure(self):
+        report = SalesUsageReport()
+        with (
+            patch("shared.sales_usage.SalesUsageReport.objects") as objects,
+            patch.object(report, "save") as save,
+        ):
+            objects.select_related.return_value.get.return_value = report
+            generate_stored_report(123)
+        self.assertEqual(report.status, SalesUsageReport.Status.FAILED)
+        self.assertEqual(report.error_message, "report has no owner or account")
+        self.assertEqual(save.call_count, 2)
 
 
 class QueryTests(unittest.TestCase):

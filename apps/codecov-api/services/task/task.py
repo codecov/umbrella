@@ -273,6 +273,16 @@ class TaskService:
             },
         ).apply_async()
 
+    def sales_usage_report(self, report_id: int):
+        log.info(
+            "Triggering sales usage report",
+            extra={"report_id": report_id},
+        )
+        return self._create_signature(
+            celery_config.sales_usage_report_task_name,
+            kwargs={"report_id": report_id},
+        ).apply_async()
+
     def backfill_repo(
         self,
         repository: Repository,
