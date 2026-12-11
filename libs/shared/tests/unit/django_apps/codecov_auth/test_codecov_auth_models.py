@@ -20,6 +20,7 @@ from shared.django_apps.codecov_auth.models import (
     AccountsUsers,
     OrganizationLevelToken,
     Owner,
+    SalesUsageReport,
     Service,
     User,
 )
@@ -37,6 +38,15 @@ from shared.django_apps.core.tests.factories import RepositoryFactory
 from shared.plan.constants import DEFAULT_FREE_PLAN, PlanName
 from shared.utils.test_utils import mock_config_helper
 from tests.helper import mock_all_plans_and_tiers
+
+
+class TestSalesUsageReportModel:
+    def test_str_identifies_the_owner_or_account(self):
+        assert str(SalesUsageReport(owner_id=123)) == "SalesUsageReport<123/pending>"
+        assert (
+            str(SalesUsageReport(account_id=456, status="completed"))
+            == "SalesUsageReport<456/completed>"
+        )
 
 
 class TestOwnerModel(TestCase):

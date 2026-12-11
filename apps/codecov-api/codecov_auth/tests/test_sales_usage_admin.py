@@ -2,16 +2,17 @@ from unittest.mock import patch
 
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.models import LogEntry
+from django.contrib.admin.sites import AdminSite
 from django.test import TestCase
 from django.urls import reverse
 
+from codecov_auth.admin import SalesUsageReportAdmin
 from codecov_auth.models import SalesUsageReport
 from shared.django_apps.codecov_auth.tests.factories import (
     AccountFactory,
     OwnerFactory,
     UserFactory,
 )
-from shared.sales_usage import generate_stored_report
 
 
 class SalesUsageOwnerActionTests(TestCase):
@@ -107,6 +108,20 @@ class SalesUsageAccountActionTests(TestCase):
         self.assertEqual(SalesUsageReport.objects.count(), 0)
         mocked_task.assert_not_called()
 
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_a_running_report_is_not_queued_again(self, mocked_task):
+        account = AccountFactory()
+        SalesUsageReport.objects.create(
+            account=account, status=SalesUsageReport.Status.PENDING
+        )
+        response = self.client.post(
+            reverse("admin:codecov_auth_account_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [account.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(SalesUsageReport.objects.count(), 1)
+        mocked_task.assert_not_called()
+
 
 class SalesUsageDownloadTests(TestCase):
     def setUp(self):
@@ -139,40 +154,60 @@ class SalesUsageDownloadTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
 
-class GenerateStoredReportTests(TestCase):
-    @patch("shared.sales_usage.report_for_owner", return_value="report text")
-    def test_stores_the_owner_report(self, mocked):
+class SalesUsageAdminDisplayTests(TestCase):
+    def setUp(self):
+        self.model_admin = SalesUsageReportAdmin(SalesUsageReport, AdminSite())
+
+    def test_subject_links_to_the_owner_or_account(self):
         owner = OwnerFactory()
-        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
-        report = SalesUsageReport.objects.create(owner=owner, created_by=requester)
-        generate_stored_report(report.id)
-        report.refresh_from_db()
-        self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
-        self.assertEqual(
-            report.body,
-            "requested by Ada Lovelace (ada@example.com)\n\nreport text",
+        owner_link = self.model_admin.subject(SalesUsageReport(owner=owner))
+        self.assertIn(
+            reverse("admin:codecov_auth_owner_change", args=[owner.ownerid]),
+            owner_link,
         )
-        mocked.assert_called_once_with(owner.ownerid)
+        self.assertIn(owner.username, owner_link)
 
-    @patch("shared.sales_usage.report_for_account", return_value="account total")
-    def test_stores_the_account_report(self, mocked):
         account = AccountFactory()
-        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
-        report = SalesUsageReport.objects.create(account=account, created_by=requester)
-        generate_stored_report(report.id)
-        report.refresh_from_db()
-        self.assertEqual(report.status, SalesUsageReport.Status.COMPLETED)
-        self.assertEqual(
-            report.body,
-            "requested by Ada Lovelace (ada@example.com)\n\naccount total",
+        account_link = self.model_admin.subject(SalesUsageReport(account=account))
+        self.assertIn(
+            reverse("admin:codecov_auth_account_change", args=[account.pk]),
+            account_link,
         )
-        mocked.assert_called_once_with(account.pk)
+        self.assertIn(account.name, account_link)
+        self.assertEqual(self.model_admin.subject(SalesUsageReport()), "-")
 
-    @patch("shared.sales_usage.report_for_owner", side_effect=RuntimeError("timed out"))
-    def test_records_a_failure(self, _mocked):
-        report = SalesUsageReport.objects.create(owner=OwnerFactory())
-        generate_stored_report(report.id)
-        report.refresh_from_db()
-        self.assertEqual(report.status, SalesUsageReport.Status.FAILED)
-        self.assertIn("timed out", report.error_message)
-        self.assertIsNone(report.body)
+    def test_requested_by_link_handles_full_fallback_and_missing_users(self):
+        requester = UserFactory(name="Ada Lovelace", email="ada@example.com")
+        link = self.model_admin.requested_by_link(
+            SalesUsageReport(created_by=requester)
+        )
+        self.assertIn("Ada Lovelace (ada@example.com)", link)
+        self.assertIn(
+            reverse("admin:codecov_auth_user_change", args=[requester.pk]), link
+        )
+
+        requester_without_details = UserFactory(name=None, email=None)
+        fallback_link = self.model_admin.requested_by_link(
+            SalesUsageReport(created_by=requester_without_details)
+        )
+        self.assertIn(f">{requester_without_details.pk}</a>", fallback_link)
+        self.assertEqual(self.model_admin.requested_by_link(SalesUsageReport()), "-")
+
+    def test_download_link_is_only_available_for_a_completed_body(self):
+        completed = SalesUsageReport(
+            id=123,
+            status=SalesUsageReport.Status.COMPLETED,
+            body="report text",
+        )
+        link = self.model_admin.download_link(completed)
+        self.assertIn(
+            reverse("admin:codecov_auth_salesusagereport_download", args=[123]),
+            link,
+        )
+        self.assertEqual(
+            self.model_admin.download_link(SalesUsageReport(status="pending")), "-"
+        )
+
+    def test_reports_are_read_only(self):
+        self.assertFalse(self.model_admin.has_add_permission(None))
+        self.assertFalse(self.model_admin.has_change_permission(None))
