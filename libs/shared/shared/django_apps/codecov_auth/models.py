@@ -1313,3 +1313,57 @@ class OwnerExport(BaseCodecovModel):
 
     def __str__(self):
         return f"Export<{self.owner}/{self.status}>"
+
+
+class SalesUsageReport(BaseCodecovModel):
+    """A sales usage report generated in the background for one owner or account."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        IN_PROGRESS = "in_progress"
+        COMPLETED = "completed"
+        FAILED = "failed"
+
+    owner = models.ForeignKey(
+        Owner,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="sales_usage_reports",
+    )
+    account = models.ForeignKey(
+        Account,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="sales_usage_reports",
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    body = models.TextField(null=True, blank=True)
+    error_message = models.TextField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sales_usage_reports",
+    )
+
+    class Meta:
+        app_label = CODECOV_AUTH_APP_LABEL
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(owner__isnull=False, account__isnull=True)
+                    | models.Q(owner__isnull=True, account__isnull=False)
+                ),
+                name="sales_usage_report_one_subject",
+            )
+        ]
+
+    def __str__(self):
+        subject = self.owner_id or self.account_id
+        return f"SalesUsageReport<{subject}/{self.status}>"
