@@ -325,6 +325,22 @@ GITHUB_API_ENDPOINTS = {
         ),
         "url_template": Template("/users/${login}"),
     },
+    "list_org_members": {
+        "counter": GITHUB_API_CALL_COUNTER.labels(endpoint="list_org_members"),
+        "enterprise_counter": GITHUB_E_API_CALL_COUNTER.labels(
+            endpoint="list_org_members"
+        ),
+        "url_template": Template("/orgs/${org}/members?per_page=100"),
+    },
+    "get_authenticated_org_membership": {
+        "counter": GITHUB_API_CALL_COUNTER.labels(
+            endpoint="get_authenticated_org_membership"
+        ),
+        "enterprise_counter": GITHUB_E_API_CALL_COUNTER.labels(
+            endpoint="get_authenticated_org_membership"
+        ),
+        "url_template": Template("/user/memberships/orgs/${org}"),
+    },
     "get_gh_app_installation": {
         "counter": GITHUB_API_CALL_COUNTER.labels(endpoint="get_gh_app_installation"),
         "enterprise_counter": GITHUB_E_API_CALL_COUNTER.labels(
@@ -1580,6 +1596,40 @@ class Github(TorngitBaseAdapter):
                     break
 
             return data
+
+    async def list_org_members(self, org: str, token=None):
+        """Lists the current members of a GitHub organization as `{"id", "username"}` dicts."""
+        token = self.get_token_by_type_if_none(token, TokenType.read)
+        page, members = 0, []
+        async with self.get_client() as client:
+            while True:
+                page += 1
+                url = self.count_and_get_url_template(
+                    url_name="list_org_members"
+                ).substitute(org=org)
+                batch = await self.api(client, "get", url, page=page, token=token)
+                members.extend(
+                    {"id": str(member["id"]), "username": member["login"]}
+                    for member in batch
+                )
+                if len(batch) < 100:
+                    break
+        return members
+
+    async def get_authenticated_org_membership(self, org: str, token=None):
+        """Returns the authenticated user's state in `org` (e.g. "active"), or None if not a member."""
+        token = self.get_token_by_type_if_none(token, TokenType.read)
+        async with self.get_client() as client:
+            url = self.count_and_get_url_template(
+                url_name="get_authenticated_org_membership"
+            ).substitute(org=org)
+            try:
+                res = await self.api(client, "get", url, token=token)
+            except TorngitClientError as e:
+                if e.code == 404:
+                    return None
+                raise
+            return res["state"]
 
     # Commits
     # -------

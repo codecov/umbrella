@@ -1119,6 +1119,99 @@ class TestUnitGithub:
         assert mocked_response.call_count == 1
 
     @pytest.mark.asyncio
+    async def test_list_org_members(self, valid_handler, respx_vcr):
+        before = REGISTRY.get_sample_value(
+            "git_provider_api_calls_github_total",
+            labels={"endpoint": "list_org_members"},
+        )
+        mocked_response = respx_vcr.get(
+            url="https://api.github.com/orgs/codecov/members?per_page=100&page=1"
+        ).respond(
+            status_code=200,
+            json=[{"id": 1, "login": "alice"}, {"id": 2, "login": "bob"}],
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+
+        res = await valid_handler.list_org_members("codecov")
+
+        assert res == [
+            {"id": "1", "username": "alice"},
+            {"id": "2", "username": "bob"},
+        ]
+        assert mocked_response.call_count == 1
+        after = REGISTRY.get_sample_value(
+            "git_provider_api_calls_github_total",
+            labels={"endpoint": "list_org_members"},
+        )
+        assert after - before == 1
+
+    @pytest.mark.asyncio
+    async def test_list_org_members_paginates(self, valid_handler, respx_vcr):
+        first_page = [{"id": i, "login": f"user-{i}"} for i in range(100)]
+        second_page = [{"id": 100, "login": "user-100"}]
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+        page_one = respx_vcr.get(
+            url="https://api.github.com/orgs/codecov/members?per_page=100&page=1"
+        ).respond(status_code=200, json=first_page, headers=headers)
+        page_two = respx_vcr.get(
+            url="https://api.github.com/orgs/codecov/members?per_page=100&page=2"
+        ).respond(status_code=200, json=second_page, headers=headers)
+
+        res = await valid_handler.list_org_members("codecov")
+
+        assert len(res) == 101
+        assert res[-1] == {"id": "100", "username": "user-100"}
+        assert page_one.call_count == 1
+        assert page_two.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_list_org_members_not_found(self, valid_handler, respx_vcr):
+        respx_vcr.get(
+            url="https://api.github.com/orgs/codecov/members?per_page=100&page=1"
+        ).respond(
+            status_code=404,
+            json={"message": "Not Found"},
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+
+        with pytest.raises(TorngitClientGeneralError) as exc_info:
+            await valid_handler.list_org_members("codecov")
+        assert exc_info.value.code == 404
+
+    @pytest.mark.asyncio
+    async def test_get_authenticated_org_membership_active(
+        self, valid_handler, respx_vcr
+    ):
+        mocked_response = respx_vcr.get(
+            url="https://api.github.com/user/memberships/orgs/codecov"
+        ).respond(
+            status_code=200,
+            json={"state": "active", "role": "member"},
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+
+        res = await valid_handler.get_authenticated_org_membership("codecov")
+
+        assert res == "active"
+        assert mocked_response.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_get_authenticated_org_membership_not_a_member(
+        self, valid_handler, respx_vcr
+    ):
+        respx_vcr.get(
+            url="https://api.github.com/user/memberships/orgs/codecov"
+        ).respond(
+            status_code=404,
+            json={"message": "Not Found"},
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+
+        res = await valid_handler.get_authenticated_org_membership("codecov")
+
+        assert res is None
+
+    @pytest.mark.asyncio
     async def test_update_check_run_no_url(self, valid_handler):
         before = REGISTRY.get_sample_value(
             "git_provider_api_calls_github_total",
