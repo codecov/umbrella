@@ -24,6 +24,7 @@ VIEWER_RESTRICTED_MODELS = {
     ("codecov_auth", "invoicebilling"),
     ("codecov_auth", "oktauser"),
     ("codecov_auth", "ownerexport"),
+    ("codecov_auth", "salesusagereport"),
     ("codecov_auth", "sentryuser"),
     ("codecov_auth", "stripebilling"),
     ("codecov_auth", "tier"),

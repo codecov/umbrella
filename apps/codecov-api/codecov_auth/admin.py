@@ -9,6 +9,7 @@ from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.utils import unquote
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.forms import CheckboxInput, Textarea
@@ -901,6 +902,15 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
             action_flag=CHANGE,
             change_message="Sales usage report queued",
         )
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if get_staff_role(request) not in (
+            User.StaffRole.MEMBER,
+            User.StaffRole.ADMIN,
+        ):
+            actions.pop("sales_usage_report", None)
+        return actions
 
 
 @admin.register(Owner)
@@ -1840,6 +1850,8 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
         ]
 
     def download_view(self, request, object_id):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         report = self.get_object(request, unquote(object_id))
         if (
             report is None
@@ -1858,6 +1870,9 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        return bool(request.user and request.user.is_superuser)
 
 
 @admin.register(OwnerToBeDeleted)
