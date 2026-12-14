@@ -42,6 +42,36 @@ class SalesUsageOwnerActionTests(TestCase):
         )
 
     @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_viewer_can_queue_a_report(self, mocked_task):
+        viewer = UserFactory(is_staff=True, staff_role="viewer")
+        self.client.force_login(user=viewer)
+        owner = OwnerFactory()
+        response = self.client.post(
+            reverse("admin:codecov_auth_owner_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [owner.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        report = SalesUsageReport.objects.get()
+        self.assertEqual(report.owner_id, owner.ownerid)
+        self.assertEqual(report.created_by_id, viewer.pk)
+        mocked_task.assert_called_once_with(report.id)
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_superadmin_can_queue_a_report(self, mocked_task):
+        superadmin = UserFactory(is_staff=True, is_superuser=True)
+        self.client.force_login(user=superadmin)
+        owner = OwnerFactory()
+        response = self.client.post(
+            reverse("admin:codecov_auth_owner_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [owner.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        report = SalesUsageReport.objects.get()
+        self.assertEqual(report.owner_id, owner.ownerid)
+        self.assertEqual(report.created_by_id, superadmin.pk)
+        mocked_task.assert_called_once_with(report.id)
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
     def test_many_owners_do_not_queue(self, mocked_task):
         owners = [OwnerFactory(), OwnerFactory()]
         response = self.client.post(
@@ -95,6 +125,34 @@ class SalesUsageAccountActionTests(TestCase):
         )
 
     @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_superadmin_can_queue_a_report(self, mocked_task):
+        superadmin = UserFactory(is_staff=True, is_superuser=True)
+        self.client.force_login(user=superadmin)
+        account = AccountFactory()
+        response = self.client.post(
+            reverse("admin:codecov_auth_account_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [account.pk]},
+        )
+        self.assertEqual(response.status_code, 302)
+        report = SalesUsageReport.objects.get()
+        self.assertEqual(report.account_id, account.pk)
+        self.assertEqual(report.created_by_id, superadmin.pk)
+        mocked_task.assert_called_once_with(report.id)
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
+    def test_viewer_cannot_queue_a_report(self, mocked_task):
+        viewer = UserFactory(is_staff=True, staff_role="viewer")
+        self.client.force_login(user=viewer)
+        account = AccountFactory()
+        response = self.client.post(
+            reverse("admin:codecov_auth_account_changelist"),
+            {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [account.pk]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(SalesUsageReport.objects.count(), 0)
+        mocked_task.assert_not_called()
+
+    @patch("codecov_auth.admin.TaskService.sales_usage_report")
     def test_many_accounts_do_not_queue(self, mocked_task):
         accounts = [AccountFactory(), AccountFactory()]
         response = self.client.post(
@@ -121,6 +179,32 @@ class SalesUsageAccountActionTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(SalesUsageReport.objects.count(), 1)
         mocked_task.assert_not_called()
+
+
+class SalesUsageDeleteTests(TestCase):
+    def setUp(self):
+        self.report = SalesUsageReport.objects.create(owner=OwnerFactory())
+        self.delete_url = reverse(
+            "admin:codecov_auth_salesusagereport_delete", args=[self.report.pk]
+        )
+
+    def test_non_superadmins_cannot_delete_reports(self):
+        for role in ("viewer", "member"):
+            with self.subTest(role=role):
+                user = UserFactory(is_staff=True, staff_role=role)
+                self.client.force_login(user=user)
+                response = self.client.post(self.delete_url, {"post": "yes"})
+                self.assertEqual(response.status_code, 403)
+                self.assertTrue(
+                    SalesUsageReport.objects.filter(pk=self.report.pk).exists()
+                )
+
+    def test_superadmin_can_delete_reports(self):
+        superadmin = UserFactory(is_staff=True, is_superuser=True)
+        self.client.force_login(user=superadmin)
+        response = self.client.post(self.delete_url, {"post": "yes"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(SalesUsageReport.objects.filter(pk=self.report.pk).exists())
 
 
 class SalesUsageDownloadTests(TestCase):

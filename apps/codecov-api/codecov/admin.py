@@ -69,8 +69,9 @@ def require_impersonation_permission(request: HttpRequest) -> None:
 class RBACAdminMixin:
     """Enforces the Viewer RBAC level on every registered ``ModelAdmin``.
 
-    Viewers get read-only access, no actions, and no visibility into restricted
-    apps/models. Members and Admins fall through to the wrapped admin's own logic.
+    Viewers get read-only access, only explicitly allowed actions, and no
+    visibility into restricted apps/models. Members and Admins fall through to
+    the wrapped admin's own logic.
     """
 
     def _viewer_restricted_model(self) -> bool:
@@ -105,9 +106,17 @@ class RBACAdminMixin:
         return super().has_delete_permission(request, obj)
 
     def get_actions(self, request: HttpRequest):
-        if is_viewer(request):
+        allowed_actions = getattr(self, "viewer_allowed_actions", ())
+        if is_viewer(request) and not allowed_actions:
             return {}
-        return super().get_actions(request)
+        actions = super().get_actions(request)
+        if is_viewer(request):
+            return {
+                name: action
+                for name, action in actions.items()
+                if name in allowed_actions
+            }
+        return actions
 
     def get_readonly_fields(self, request: HttpRequest, obj=None):
         readonly = super().get_readonly_fields(request, obj)

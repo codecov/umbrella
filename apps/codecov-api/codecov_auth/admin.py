@@ -902,9 +902,19 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
             change_message="Sales usage report queued",
         )
 
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if get_staff_role(request) not in (
+            User.StaffRole.MEMBER,
+            User.StaffRole.ADMIN,
+        ):
+            actions.pop("sales_usage_report", None)
+        return actions
+
 
 @admin.register(Owner)
 class OwnerAdmin(AdminMixin, admin.ModelAdmin):
+    viewer_allowed_actions = ("sales_usage_report",)
     exclude = ("oauth_token",)
     change_form_template = "admin/codecov_auth/owner/change_form.html"
     list_display = (
@@ -1345,7 +1355,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
 
         return form
 
-    @admin.action(description="Sales usage report")
+    @admin.action(description="Sales usage report", permissions=["view"])
     def sales_usage_report(self, request, queryset):
         if queryset.count() != 1:
             self.message_user(
@@ -1363,6 +1373,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
         # The "Regenerate support PIN" action is only available to staff users.
         if not (request.user and request.user.is_staff):
             actions.pop("regenerate_support_pin", None)
+            actions.pop("sales_usage_report", None)
         return actions
 
     def has_add_permission(self, _, obj=None):
@@ -1858,6 +1869,9 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        return bool(request.user and request.user.is_superuser)
 
 
 @admin.register(OwnerToBeDeleted)
