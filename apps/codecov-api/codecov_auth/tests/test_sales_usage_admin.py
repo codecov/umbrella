@@ -42,7 +42,7 @@ class SalesUsageOwnerActionTests(TestCase):
         )
 
     @patch("codecov_auth.admin.TaskService.sales_usage_report")
-    def test_viewer_can_queue_a_report(self, mocked_task):
+    def test_viewer_cannot_queue_a_report(self, mocked_task):
         viewer = UserFactory(is_staff=True, staff_role="viewer")
         self.client.force_login(user=viewer)
         owner = OwnerFactory()
@@ -50,11 +50,9 @@ class SalesUsageOwnerActionTests(TestCase):
             reverse("admin:codecov_auth_owner_changelist"),
             {"action": "sales_usage_report", ACTION_CHECKBOX_NAME: [owner.pk]},
         )
-        self.assertEqual(response.status_code, 302)
-        report = SalesUsageReport.objects.get()
-        self.assertEqual(report.owner_id, owner.ownerid)
-        self.assertEqual(report.created_by_id, viewer.pk)
-        mocked_task.assert_called_once_with(report.id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(SalesUsageReport.objects.count(), 0)
+        mocked_task.assert_not_called()
 
     @patch("codecov_auth.admin.TaskService.sales_usage_report")
     def test_superadmin_can_queue_a_report(self, mocked_task):
@@ -205,6 +203,36 @@ class SalesUsageDeleteTests(TestCase):
         response = self.client.post(self.delete_url, {"post": "yes"})
         self.assertEqual(response.status_code, 302)
         self.assertFalse(SalesUsageReport.objects.filter(pk=self.report.pk).exists())
+
+
+class SalesUsageViewerTests(TestCase):
+    def setUp(self):
+        viewer = UserFactory(is_staff=True, staff_role="viewer")
+        self.client.force_login(user=viewer)
+        self.report = SalesUsageReport.objects.create(
+            owner=OwnerFactory(),
+            status=SalesUsageReport.Status.COMPLETED,
+            body="report text",
+        )
+
+    def test_viewer_cannot_open_the_model_admin(self):
+        urls = (
+            reverse("admin:codecov_auth_salesusagereport_changelist"),
+            reverse(
+                "admin:codecov_auth_salesusagereport_change", args=[self.report.pk]
+            ),
+        )
+        for url in urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_viewer_cannot_download_a_report(self):
+        response = self.client.get(
+            reverse(
+                "admin:codecov_auth_salesusagereport_download", args=[self.report.pk]
+            )
+        )
+        self.assertEqual(response.status_code, 403)
 
 
 class SalesUsageDownloadTests(TestCase):

@@ -9,6 +9,7 @@ from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.utils import unquote
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.forms import CheckboxInput, Textarea
@@ -914,7 +915,6 @@ class AccountAdmin(AdminMixin, admin.ModelAdmin):
 
 @admin.register(Owner)
 class OwnerAdmin(AdminMixin, admin.ModelAdmin):
-    viewer_allowed_actions = ("sales_usage_report",)
     exclude = ("oauth_token",)
     change_form_template = "admin/codecov_auth/owner/change_form.html"
     list_display = (
@@ -1355,7 +1355,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
 
         return form
 
-    @admin.action(description="Sales usage report", permissions=["view"])
+    @admin.action(description="Sales usage report")
     def sales_usage_report(self, request, queryset):
         if queryset.count() != 1:
             self.message_user(
@@ -1373,7 +1373,6 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
         # The "Regenerate support PIN" action is only available to staff users.
         if not (request.user and request.user.is_staff):
             actions.pop("regenerate_support_pin", None)
-            actions.pop("sales_usage_report", None)
         return actions
 
     def has_add_permission(self, _, obj=None):
@@ -1851,6 +1850,8 @@ class SalesUsageReportAdmin(AdminMixin, admin.ModelAdmin):
         ]
 
     def download_view(self, request, object_id):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
         report = self.get_object(request, unquote(object_id))
         if (
             report is None

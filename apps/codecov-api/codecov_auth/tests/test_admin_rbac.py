@@ -18,10 +18,10 @@ from codecov_auth.models import Owner, User
 from compare.models import CommitComparison
 from redis_admin.models import RedisQueue
 from shared.django_apps.codecov_auth.models import (
-    Account,
     InvoiceBilling,
     OktaUser,
     OwnerExport,
+    SalesUsageReport,
     SentryUser,
     StripeBilling,
     Tier,
@@ -128,14 +128,12 @@ def test_viewer_has_no_write_permissions():
 
 
 @pytest.mark.django_db
-def test_viewer_has_only_explicitly_allowed_actions():
+def test_viewer_has_no_actions():
     viewer = UserFactory(is_staff=True, staff_role="viewer")
     request = _request_for(viewer)
     owner_admin = admin.site._registry[Owner]
-    account_admin = admin.site._registry[Account]
 
-    assert set(owner_admin.get_actions(request)) == {"sales_usage_report"}
-    assert account_admin.get_actions(request) == {}
+    assert owner_admin.get_actions(request) == {}
 
 
 @pytest.mark.django_db
@@ -173,6 +171,7 @@ def test_viewer_cannot_see_restricted_apps_and_models():
         InvoiceBilling,
         OktaUser,
         OwnerExport,
+        SalesUsageReport,
         SentryUser,
         StripeBilling,
         Tier,
