@@ -47,6 +47,7 @@ from tasks.process_owners_to_be_deleted_cron import (
     process_owners_to_be_deleted_cron_task,
 )
 from tasks.regular_cleanup import regular_cleanup_task
+from tasks.sales_usage_report import sales_usage_report_task
 from tasks.save_commit_measurements import save_commit_measurements_task
 from tasks.send_email import send_email
 from tasks.status_set_error import status_set_error_task

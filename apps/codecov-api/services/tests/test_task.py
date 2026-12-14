@@ -60,6 +60,21 @@ def test_refresh_task_skips_sync_teams_when_using_integration(mocker):
     )
 
 
+def test_sales_usage_report(mocker):
+    service = TaskService()
+    create_signature = mocker.patch.object(service, "_create_signature")
+    signature = create_signature.return_value
+
+    result = service.sales_usage_report(123)
+
+    create_signature.assert_called_once_with(
+        celery_config.sales_usage_report_task_name,
+        kwargs={"report_id": 123},
+    )
+    signature.apply_async.assert_called_once_with()
+    assert result is signature.apply_async.return_value
+
+
 @freeze_time("2023-06-13T10:01:01.000123")
 def test_compute_comparison_task(mocker):
     signature_mock = mocker.patch("services.task.task.signature")
