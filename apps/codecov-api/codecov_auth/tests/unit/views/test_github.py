@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
 
+from codecov import settings_prod
 from codecov_auth.models import Owner
 from codecov_auth.views.github import GithubLoginView
 from shared.config import ConfigHelper
@@ -36,6 +37,24 @@ def test_get_github_redirect(client, mocker, mock_redis, settings):
         res.url
         == f"https://github.com/login/oauth/authorize?response_type=code&scope=user%3Aemail%2Cread%3Aorg%2Crepo%3Astatus%2Cwrite%3Arepo_hook&client_id=testclientid&state={state}"
     )
+
+
+@override_settings(
+    GITHUB_CLIENT_ID="testclientid",
+    SESSION_COOKIE_DOMAIN=settings_prod.SESSION_COOKIE_DOMAIN,
+    SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
+)
+def test_get_github_redirect_session_cookie_is_host_only(
+    client, mocker, mock_redis, settings
+):
+    settings.IS_ENTERPRISE = False
+
+    response = client.get(reverse("github-login"))
+
+    session_cookie = response.cookies["sessionid"]
+    assert session_cookie.get("domain") == ""
+    assert session_cookie.get("secure")
+    assert session_cookie.get("httponly")
 
 
 @override_settings(GITHUB_CLIENT_ID="testclientid")
