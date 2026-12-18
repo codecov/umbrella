@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from django.utils import timezone
@@ -8,7 +8,9 @@ from rest_framework.reverse import reverse
 from rest_framework.test import APITestCase
 
 from codecov_auth.tests.factories import DjangoSessionFactory
+from core.models import Pull
 from shared.django_apps.codecov_auth.tests.factories import OwnerFactory, SessionFactory
+from shared.django_apps.core.tests.factories import PullFactory, RepositoryFactory
 from shared.torngit.exceptions import TorngitUnauthorizedError
 from utils.test_utils import APIClient
 
@@ -93,6 +95,7 @@ class UserViewSetTests(APITestCase):
                     "activated": False,
                     "is_admin": False,
                     "email": self.current_owner.email,
+                    "last_seen": None,
                 }
             ],
             "total_pages": 1,
@@ -115,6 +118,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_retrieve_by_ownerid(self):
@@ -134,7 +138,88 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
+
+    def test_last_seen_uses_latest_session(self):
+        user = OwnerFactory(service="github", organizations=[self.org.pk])
+        latest_session = timezone.now()
+        SessionFactory(owner=user, lastseen=latest_session - timedelta(days=1))
+        SessionFactory(owner=user, lastseen=latest_session, type="login")
+
+        response = self._detail(
+            kwargs={
+                "service": self.org.service,
+                "owner_username": self.org.username,
+                "user_username_or_ownerid": user.username,
+            }
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["last_seen"] == latest_session.isoformat().replace(
+            "+00:00", "Z"
+        )
+
+    def test_last_seen_uses_latest_pull_request(self):
+        user = OwnerFactory(service="github", organizations=[self.org.pk])
+        repository = RepositoryFactory(author=self.org)
+        older_pull = PullFactory(author=user, repository=repository)
+        latest_pull = PullFactory(author=user, repository=repository)
+        older_timestamp = datetime(2024, 1, 1, 12, 0, 0)
+        latest_timestamp = datetime(2024, 2, 1, 12, 0, 0)
+        Pull.objects.filter(pk=older_pull.pk).update(updatestamp=older_timestamp)
+        Pull.objects.filter(pk=latest_pull.pk).update(updatestamp=latest_timestamp)
+
+        response = self._detail(
+            kwargs={
+                "service": self.org.service,
+                "owner_username": self.org.username,
+                "user_username_or_ownerid": user.username,
+            }
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["last_seen"] == latest_timestamp.isoformat() + "Z"
+
+    def test_last_seen_prefers_more_recent_session_to_pull_request(self):
+        user = OwnerFactory(service="github", organizations=[self.org.pk])
+        latest_session = timezone.now()
+        SessionFactory(owner=user, lastseen=latest_session)
+        pull = PullFactory(author=user, repository=RepositoryFactory(author=self.org))
+        Pull.objects.filter(pk=pull.pk).update(
+            updatestamp=datetime(2024, 1, 1, 12, 0, 0)
+        )
+
+        response = self._detail(
+            kwargs={
+                "service": self.org.service,
+                "owner_username": self.org.username,
+                "user_username_or_ownerid": user.username,
+            }
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["last_seen"] == latest_session.isoformat().replace(
+            "+00:00", "Z"
+        )
+
+    def test_last_seen_prefers_more_recent_pull_request_to_session(self):
+        user = OwnerFactory(service="github", organizations=[self.org.pk])
+        SessionFactory(owner=user, lastseen=timezone.now() - timedelta(days=1))
+        pull = PullFactory(author=user, repository=RepositoryFactory(author=self.org))
+        latest_pull = datetime.now()
+        Pull.objects.filter(pk=pull.pk).update(updatestamp=latest_pull)
+
+        response = self._detail(
+            kwargs={
+                "service": self.org.service,
+                "owner_username": self.org.username,
+                "user_username_or_ownerid": user.username,
+            }
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["last_seen"] == latest_pull.isoformat() + "Z"
 
     def test_retrieve_cannot_get_details_of_members_of_other_orgs(self):
         another_org = OwnerFactory(service="github")
@@ -159,6 +244,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_retrieve_cannot_get_details_if_not_member_of_org(self):
@@ -184,6 +270,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_update_activate_by_username(self):
@@ -206,6 +293,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Deactivate user
@@ -225,6 +313,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_update_activate_by_ownerid(self):
@@ -247,6 +336,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Deactivate user
@@ -266,6 +356,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_update_activate_unauthorized_members_of_other_orgs(self):
@@ -315,6 +406,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Deactivate user
@@ -334,6 +426,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_update_activate_unauthorized_not_member_of_org(self):
@@ -383,6 +476,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Deactivate user
@@ -402,6 +496,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
     def test_update_activate_no_seats_left(self):
@@ -425,6 +520,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Activate user 2
@@ -461,6 +557,7 @@ class UserViewSetTests(APITestCase):
             "activated": False,
             "is_admin": False,
             "email": another_user.email,
+            "last_seen": None,
         }
 
         # Activate user 2 now that there's room
@@ -480,6 +577,7 @@ class UserViewSetTests(APITestCase):
             "activated": True,
             "is_admin": False,
             "email": another_user_2.email,
+            "last_seen": None,
         }
 
 

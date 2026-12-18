@@ -1,5 +1,14 @@
-from django.db.models import Exists, Func, Manager, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    DateTimeField,
+    Exists,
+    Func,
+    Manager,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+)
+from django.db.models.functions import Coalesce, Greatest
 
 from shared.django_apps.core.models import Pull
 
@@ -69,6 +78,19 @@ class OwnerQuerySet(QuerySet):
         pulls = Pull.objects.filter(author=OuterRef("pk")).order_by("-updatestamp")
         return self.annotate(
             last_pull_timestamp=Subquery(pulls.values("updatestamp")[:1]),
+        )
+
+    def annotate_last_seen(self):
+        from shared.django_apps.codecov_auth.models import Session  # noqa: PLC0415
+
+        sessions = Session.objects.filter(owner=OuterRef("pk")).order_by("-lastseen")
+        pulls = Pull.objects.filter(author=OuterRef("pk")).order_by("-updatestamp")
+        return self.annotate(
+            last_seen=Greatest(
+                Subquery(sessions.values("lastseen")[:1]),
+                Subquery(pulls.values("updatestamp")[:1]),
+                output_field=DateTimeField(),
+            ),
         )
 
 
