@@ -17,10 +17,16 @@ class OwnerSerializer(serializers.ModelSerializer):
 class UserSerializer(OwnerSerializer):
     activated = serializers.BooleanField()
     is_admin = serializers.BooleanField()
+    last_seen = serializers.DateTimeField()
 
     class Meta:
         model = Owner
-        fields = OwnerSerializer.Meta.fields + ("activated", "is_admin", "email")
+        fields = OwnerSerializer.Meta.fields + (
+            "activated",
+            "is_admin",
+            "email",
+            "last_seen",
+        )
 
 
 class UserSessionSerializer(serializers.ModelSerializer):

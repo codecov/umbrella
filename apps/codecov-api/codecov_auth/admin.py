@@ -1017,6 +1017,7 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
         "repository_count",
         "github_app_installations_summary",
         "email",
+        "last_seen",
         "service",
         "plan_display",
         "seats_display",
@@ -1182,8 +1183,13 @@ class OwnerAdmin(AdminMixin, admin.ModelAdmin):
             super()
             .get_queryset(request)
             .annotate(repository_count=Coalesce(Subquery(repository_count_subquery), 0))
+            .annotate_last_seen()
             .prefetch_related("github_app_installations")
         )
+
+    @admin.display(description="Last seen")
+    def last_seen(self, obj):
+        return obj.last_seen
 
     @admin.display(description="repositories", ordering="repository_count")
     def repository_count(self, obj):

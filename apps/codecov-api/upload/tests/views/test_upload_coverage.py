@@ -337,7 +337,7 @@ def test_upload_coverage_post(db, mocker):
     assert UploadFlagMembership.objects.filter(
         report_session_id=upload.id, flag_id=flag2.id
     ).exists()
-    assert list(upload.flags.all()) == [flag1, flag2]
+    assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
     archive_service = ArchiveService(repository)
     assert upload.storage_path == MinioEndpoints.raw_with_upload_id.get_path(
@@ -478,7 +478,7 @@ def test_upload_coverage_post_shelter(db, mocker):
     assert UploadFlagMembership.objects.filter(
         report_session_id=upload.id, flag_id=flag2.id
     ).exists()
-    assert list(upload.flags.all()) == [flag1, flag2]
+    assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
     assert upload.storage_path == "shelter/test/path.txt"
     presigned_put_mock.assert_called_with("archive", upload.storage_path, 10)

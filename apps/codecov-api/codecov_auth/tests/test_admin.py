@@ -135,6 +135,22 @@ class OwnerAdminTest(TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_owner_admin_list_page_shows_last_seen(self):
+        owner = OwnerFactory()
+        latest_session = timezone.now()
+        SessionFactory(owner=owner, lastseen=latest_session, type="login")
+
+        response = self.client.get(reverse("admin:codecov_auth_owner_changelist"))
+
+        assert response.status_code == 200
+        self.assertContains(response, "Last seen")
+        result = next(
+            result
+            for result in response.context["cl"].result_list
+            if result.pk == owner.pk
+        )
+        assert result.last_seen == latest_session
+
     def test_owner_admin_history_links_to_user_by_name(self):
         owner = OwnerFactory()
         LogEntry.objects.log_action(

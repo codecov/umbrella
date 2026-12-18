@@ -53,6 +53,9 @@ class UserViewSet(UserViewSetMixin, mixins.ListModelMixin, mixins.RetrieveModelM
     serializer_class = UserSerializer
     queryset = Owner.objects.none()
 
+    def get_queryset(self) -> QuerySet:
+        return super().get_queryset().annotate_last_seen()
+
     @extend_schema(summary="User list")
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """
