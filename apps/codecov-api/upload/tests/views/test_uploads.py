@@ -305,7 +305,7 @@ def test_uploads_post(db, mocker, mock_redis):
     assert UploadFlagMembership.objects.filter(
         report_session_id=upload.id, flag_id=flag2.id
     ).exists()
-    assert list(upload.flags.all()) == [flag1, flag2]
+    assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
     archive_service = ArchiveService(repository)
     assert upload.storage_path == MinioEndpoints.raw_with_upload_id.get_path(
@@ -413,7 +413,7 @@ def test_uploads_post_tokenless(db, mocker, mock_redis, private, branch, branch_
         assert UploadFlagMembership.objects.filter(
             report_session_id=upload.id, flag_id=flag2.id
         ).exists()
-        assert list(upload.flags.all()) == [flag1, flag2]
+        assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
         archive_service = ArchiveService(repository)
         assert upload.storage_path == MinioEndpoints.raw_with_upload_id.get_path(
@@ -568,7 +568,7 @@ def test_uploads_post_token_required_auth_check(
         assert UploadFlagMembership.objects.filter(
             report_session_id=upload.id, flag_id=flag2.id
         ).exists()
-        assert list(upload.flags.all()) == [flag1, flag2]
+        assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
         archive_service = ArchiveService(repository)
         assert upload.storage_path == MinioEndpoints.raw_with_upload_id.get_path(
@@ -705,7 +705,7 @@ def test_uploads_post_github_oidc_auth(
     assert UploadFlagMembership.objects.filter(
         report_session_id=upload.id, flag_id=flag2.id
     ).exists()
-    assert list(upload.flags.all()) == [flag1, flag2]
+    assert list(upload.flags.order_by("id")) == [flag1, flag2]
 
     archive_service = ArchiveService(repository)
     assert upload.storage_path == MinioEndpoints.raw_with_upload_id.get_path(
