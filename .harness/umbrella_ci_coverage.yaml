@@ -1,0 +1,352 @@
+pipeline:
+  name: umbrella CI coverage
+  identifier: umbrella_ci_coverage
+  projectIdentifier: codecov
+  orgIdentifier: codecov
+  properties:
+    ci:
+      codebase:
+        connectorRef: codecov
+        repoName: umbrella
+        build: <+input>
+        depth: 0
+  stages:
+  - stage:
+      name: Change Detection
+      identifier: Change_detection
+      type: CI
+      spec:
+        cloneCodebase: true
+        caching:
+          enabled: false
+        execution:
+          steps:
+          - step:
+              type: Run
+              name: Detect changes
+              identifier: Detect_changes
+              spec:
+                shell: Bash
+                command: |
+                  set -e
+                  HEAD_SHA="${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}"
+                  RANGE=""
+                  case "${DRONE_BUILD_EVENT:-}" in
+                    pull_request)
+                      git fetch --no-tags origin "+refs/heads/${DRONE_TARGET_BRANCH}:refs/remotes/origin/${DRONE_TARGET_BRANCH}"
+                      RANGE="$(git merge-base "origin/${DRONE_TARGET_BRANCH}" "$HEAD_SHA")...$HEAD_SHA"
+                      ;;
+                    push)
+                      BRANCH="${DRONE_COMMIT_BRANCH:-}"
+                      BEFORE="${DRONE_COMMIT_BEFORE:-}"
+                      if [ "$BRANCH" = "main" ] && [ -n "$BEFORE" ] && [ -n "${BEFORE##*[!0]*}" ] ; then BEFORE=""; fi
+                      if [ "$BRANCH" = "main" ] && [ -n "$BEFORE" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                        RANGE="$BEFORE..$HEAD_SHA"
+                      elif [ -n "$BRANCH" ] && [ "$BRANCH" != "main" ] && [ -z "${DRONE_TAG:-}" ]; then
+                        git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+                        RANGE="$(git merge-base origin/main "$HEAD_SHA")...$HEAD_SHA"
+                      fi
+                      ;;
+                  esac
+                  if [ -n "$RANGE" ]; then git diff --name-only "$RANGE" > changed_files.txt; else : > changed_files.txt; fi
+                  echo "Diff range: ${RANGE:-<none, running everything>} ($(wc -l < changed_files.txt) files)"
+                  eval "$(python3 - "$RANGE" <<'EOF'
+                  import re, sys
+                  FILTERS = {'shared': ['Makefile', 'docker/Makefile.docker', 'docker/Makefile.ci-tests', 'docker/Dockerfile.requirements', 'docker/Dockerfile.test-requirements', 'docker/Dockerfile', 'uv.lock', 'ci-tests.docker-compose.yml', '.github/workflows/ci-router.yml', '.github/workflows/_build-requirements.yml', '.github/workflows/_build-app.yml', '.github/workflows/_self-hosted.yml', '.github/workflows/_run-tests.yml', '.harness/**', 'libs/shared/**', '.github/workflows/shared-ci.yml'], 'worker': ['Makefile', 'docker/Makefile.docker', 'docker/Makefile.ci-tests', 'docker/Dockerfile.requirements', 'docker/Dockerfile.test-requirements', 'docker/Dockerfile', 'uv.lock', 'ci-tests.docker-compose.yml', '.github/workflows/ci-router.yml', '.github/workflows/_build-requirements.yml', '.github/workflows/_build-app.yml', '.github/workflows/_self-hosted.yml', '.github/workflows/_run-tests.yml', '.harness/**', 'libs/shared/**', '.github/workflows/shared-ci.yml', 'apps/worker/**', '.github/workflows/worker-ci.yml'], 'api': ['Makefile', 'docker/Makefile.docker', 'docker/Makefile.ci-tests', 'docker/Dockerfile.requirements', 'docker/Dockerfile.test-requirements', 'docker/Dockerfile', 'uv.lock', 'ci-tests.docker-compose.yml', '.github/workflows/ci-router.yml', '.github/workflows/_build-requirements.yml', '.github/workflows/_build-app.yml', '.github/workflows/_self-hosted.yml', '.github/workflows/_run-tests.yml', '.harness/**', 'libs/shared/**', '.github/workflows/shared-ci.yml', 'apps/codecov-api/**', '.github/workflows/api-ci.yml']}
+                  def rx(glob):
+                      out = ''
+                      i = 0
+                      while i < len(glob):
+                          if glob.startswith('**', i):
+                              out += '.*'; i += 2
+                          elif glob[i] == '*':
+                              out += '[^/]*'; i += 1
+                          else:
+                              out += re.escape(glob[i]); i += 1
+                      return re.compile(out + '$')
+                  files = [l.strip() for l in open('changed_files.txt') if l.strip()]
+                  for name, globs in FILTERS.items():
+                      pats = [rx(g) for g in globs]
+                      hit = (not sys.argv[1]) or any(p.match(f) for f in files for p in pats)
+                      print(f"{name}={'true' if hit else 'false'}")
+                  EOF
+                  )"
+                  echo "api=$api worker=$worker shared=$shared"
+                outputVariables:
+                - name: api
+                - name: worker
+                - name: shared
+        platform:
+          os: Linux
+          arch: Amd64
+        runtime:
+          type: Cloud
+          spec: {}
+  - stage:
+      name: Lint
+      identifier: Lint
+      type: CI
+      spec:
+        cloneCodebase: true
+        caching:
+          enabled: false
+        execution:
+          steps:
+          - step:
+              type: Run
+              name: Run pre-commit
+              identifier: Run_pre_commit
+              spec:
+                shell: Bash
+                image: python:3.13
+                command: |-
+                  set -e
+                  pip install pre-commit uv
+                  pre-commit run --all-files --show-diff-on-failure
+        platform:
+          os: Linux
+          arch: Amd64
+        runtime:
+          type: Cloud
+          spec: {}
+  - parallel:
+    - stage:
+        name: Test API
+        identifier: API
+        type: CI
+        spec:
+          cloneCodebase: true
+          caching:
+            enabled: false
+          execution:
+            steps:
+            - step:
+                type: Run
+                name: Build and test
+                identifier: Build_and_test
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    docker compose version
+                    mkdir -p "$HOME/.local/bin"
+                    printf '#!/bin/sh\nexec docker compose "$@"\n' > "$HOME/.local/bin/docker-compose"
+                    chmod +x "$HOME/.local/bin/docker-compose"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    make build.requirements
+                    make build.test-requirements
+                    make api.build.test-app
+                    chmod -R a+rwX .
+                    make api.test_env.up
+                    make api.test_env.prepare
+                    make api.test_env.check_db
+                    make api.test_env.run_unit PYTEST_ROOTDIR=/app
+                    test -s apps/codecov-api/unit.coverage.xml
+            - step:
+                type: Run
+                name: Upload coverage to HCC
+                identifier: Upload_coverage_to_HCC
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh -s -- --core --non-interactive --install-dir "$HOME/.local/bin"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    harness --version
+                    mkdir -p hcc
+                    sed "s#<source>/app#<source>$PWD#g" apps/codecov-api/unit.coverage.xml > hcc/apps_codecov-api_unit.coverage.xml
+                    harness execute coverage:analyze --file hcc/apps_codecov-api_unit.coverage.xml | sed -n "/Overall Coverage/,/Coverage:/p"
+                    harness push coverage --file hcc/apps_codecov-api_unit.coverage.xml --owner codecov --identifier umbrella --tags apiunit
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+            - step:
+                type: Run
+                name: Upload coverage to Codecov
+                identifier: Upload_coverage_to_Codecov
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -sSLf -o /tmp/codecov https://cli.codecov.io/latest/linux/codecov
+                    chmod +x /tmp/codecov
+                    /tmp/codecov upload-process --fail-on-error -t "$CODECOV_TOKEN" -f apps/codecov-api/unit.coverage.xml --disable-search --flag harness-ci-apiunit --slug codecov/umbrella --sha "${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}" --git-service github
+                  envVariables:
+                    CODECOV_TOKEN: <+secrets.getValue("CODECOV_TOKEN")>
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+        timeout: 2h
+        when:
+          pipelineStatus: Success
+          condition: <+pipeline.stages.Change_detection.spec.execution.steps.Detect_changes.output.outputVariables.api> == "true"
+    - stage:
+        name: Test Worker
+        identifier: Worker
+        type: CI
+        spec:
+          cloneCodebase: true
+          caching:
+            enabled: false
+          execution:
+            steps:
+            - step:
+                type: Run
+                name: Build and test
+                identifier: Build_and_test
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    docker compose version
+                    mkdir -p "$HOME/.local/bin"
+                    printf '#!/bin/sh\nexec docker compose "$@"\n' > "$HOME/.local/bin/docker-compose"
+                    chmod +x "$HOME/.local/bin/docker-compose"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    make build.requirements
+                    make build.test-requirements
+                    make worker.build.test-app
+                    chmod -R a+rwX .
+                    make worker.test_env.up
+                    make worker.test_env.prepare
+                    make worker.test_env.check_db
+                    make worker.test_env.run_unit PYTEST_ROOTDIR=/app
+                    make worker.test_env.run_integration PYTEST_ROOTDIR=/app
+                    test -s apps/worker/unit.coverage.xml
+                    test -s apps/worker/integration.coverage.xml
+            - step:
+                type: Run
+                name: Upload coverage to HCC
+                identifier: Upload_coverage_to_HCC
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh -s -- --core --non-interactive --install-dir "$HOME/.local/bin"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    harness --version
+                    mkdir -p hcc
+                    sed "s#<source>/app#<source>$PWD#g" apps/worker/unit.coverage.xml > hcc/apps_worker_unit.coverage.xml
+                    harness execute coverage:analyze --file hcc/apps_worker_unit.coverage.xml | sed -n "/Overall Coverage/,/Coverage:/p"
+                    harness push coverage --file hcc/apps_worker_unit.coverage.xml --owner codecov --identifier umbrella --tags workerunit
+                    sed "s#<source>/app#<source>$PWD#g" apps/worker/integration.coverage.xml > hcc/apps_worker_integration.coverage.xml
+                    harness execute coverage:analyze --file hcc/apps_worker_integration.coverage.xml | sed -n "/Overall Coverage/,/Coverage:/p"
+                    harness push coverage --file hcc/apps_worker_integration.coverage.xml --owner codecov --identifier umbrella --tags workerintegration
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+            - step:
+                type: Run
+                name: Upload coverage to Codecov
+                identifier: Upload_coverage_to_Codecov
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -sSLf -o /tmp/codecov https://cli.codecov.io/latest/linux/codecov
+                    chmod +x /tmp/codecov
+                    /tmp/codecov upload-process --fail-on-error -t "$CODECOV_TOKEN" -f apps/worker/unit.coverage.xml --disable-search --flag harness-ci-workerunit --slug codecov/umbrella --sha "${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}" --git-service github
+                    /tmp/codecov upload-process --fail-on-error -t "$CODECOV_TOKEN" -f apps/worker/integration.coverage.xml --disable-search --flag harness-ci-workerintegration --slug codecov/umbrella --sha "${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}" --git-service github
+                  envVariables:
+                    CODECOV_TOKEN: <+secrets.getValue("CODECOV_TOKEN")>
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+        timeout: 2h
+        when:
+          pipelineStatus: Success
+          condition: <+pipeline.stages.Change_detection.spec.execution.steps.Detect_changes.output.outputVariables.worker> == "true"
+    - stage:
+        name: Test Shared
+        identifier: Shared
+        type: CI
+        spec:
+          cloneCodebase: true
+          caching:
+            enabled: false
+          execution:
+            steps:
+            - step:
+                type: Run
+                name: Build and test
+                identifier: Build_and_test
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    docker compose version
+                    mkdir -p "$HOME/.local/bin"
+                    printf '#!/bin/sh\nexec docker compose "$@"\n' > "$HOME/.local/bin/docker-compose"
+                    chmod +x "$HOME/.local/bin/docker-compose"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    make build.requirements
+                    make build.test-requirements
+                    make shared.build.test-app
+                    chmod -R a+rwX .
+                    make shared.test_env.up
+                    make shared.test_env.prepare
+                    make shared.test_env.check_db
+                    make shared.test_env.run_unit PYTEST_ROOTDIR=/app
+                    make shared.test_env.run_integration PYTEST_ROOTDIR=/app
+                    test -s libs/shared/unit.coverage.xml
+                    test -s libs/shared/integration.coverage.xml
+            - step:
+                type: Run
+                name: Upload coverage to HCC
+                identifier: Upload_coverage_to_HCC
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh -s -- --core --non-interactive --install-dir "$HOME/.local/bin"
+                    export PATH="$HOME/.local/bin:$PATH"
+                    harness --version
+                    mkdir -p hcc
+                    sed "s#<source>/app#<source>$PWD#g" libs/shared/unit.coverage.xml > hcc/libs_shared_unit.coverage.xml
+                    harness execute coverage:analyze --file hcc/libs_shared_unit.coverage.xml | sed -n "/Overall Coverage/,/Coverage:/p"
+                    harness push coverage --file hcc/libs_shared_unit.coverage.xml --owner codecov --identifier umbrella --tags sharedunit
+                    sed "s#<source>/app#<source>$PWD#g" libs/shared/integration.coverage.xml > hcc/libs_shared_integration.coverage.xml
+                    harness execute coverage:analyze --file hcc/libs_shared_integration.coverage.xml | sed -n "/Overall Coverage/,/Coverage:/p"
+                    harness push coverage --file hcc/libs_shared_integration.coverage.xml --owner codecov --identifier umbrella --tags sharedintegration
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+            - step:
+                type: Run
+                name: Upload coverage to Codecov
+                identifier: Upload_coverage_to_Codecov
+                spec:
+                  shell: Bash
+                  command: |-
+                    set -e
+                    curl -sSLf -o /tmp/codecov https://cli.codecov.io/latest/linux/codecov
+                    chmod +x /tmp/codecov
+                    /tmp/codecov upload-process --fail-on-error -t "$CODECOV_TOKEN" -f libs/shared/unit.coverage.xml --disable-search --flag harness-ci-sharedunit --slug codecov/umbrella --sha "${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}" --git-service github
+                    /tmp/codecov upload-process --fail-on-error -t "$CODECOV_TOKEN" -f libs/shared/integration.coverage.xml --disable-search --flag harness-ci-sharedintegration --slug codecov/umbrella --sha "${DRONE_COMMIT_SHA:-$(git rev-parse HEAD)}" --git-service github
+                  envVariables:
+                    CODECOV_TOKEN: <+secrets.getValue("CODECOV_TOKEN")>
+                when:
+                  stageStatus: Success
+                  condition: <+trigger.event> != "PR" || <+trigger.payload.pull_request.head.repo.fork> == false
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+        timeout: 2h
+        when:
+          pipelineStatus: Success
+          condition: <+pipeline.stages.Change_detection.spec.execution.steps.Detect_changes.output.outputVariables.shared> == "true"
