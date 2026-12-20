@@ -22,7 +22,7 @@ trigger:
             operator: In
             value: main, staging
           headerConditions: []
-          repoName: umbrella
+          repoName: codecov/umbrella
           actions: []
           jexlCondition: <+trigger.payload.deleted> != true
   inputYaml: |

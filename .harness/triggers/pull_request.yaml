@@ -19,7 +19,7 @@ trigger:
           autoAbortPreviousExecutions: true
           payloadConditions: []
           headerConditions: []
-          repoName: umbrella
+          repoName: codecov/umbrella
           actions:
           - Open
           - Reopen

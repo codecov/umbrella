@@ -7,7 +7,7 @@ pipeline:
     ci:
       codebase:
         connectorRef: codecov
-        repoName: umbrella
+        repoName: codecov/umbrella
         build: <+input>
         depth: 0
   stages:

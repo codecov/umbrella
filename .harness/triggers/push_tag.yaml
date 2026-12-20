@@ -19,7 +19,7 @@ trigger:
           autoAbortPreviousExecutions: false
           payloadConditions: []
           headerConditions: []
-          repoName: umbrella
+          repoName: codecov/umbrella
           actions: []
           jexlCondition: <+trigger.payload.ref>.startsWith("refs/tags/prod-") || <+trigger.payload.ref>.startsWith("refs/tags/stage-")
   inputYaml: |
