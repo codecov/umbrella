@@ -146,6 +146,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to HCC
                 identifier: Upload_coverage_to_HCC
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
@@ -164,6 +170,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to Codecov
                 identifier: Upload_coverage_to_Codecov
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
@@ -224,6 +236,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to HCC
                 identifier: Upload_coverage_to_HCC
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
@@ -245,6 +263,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to Codecov
                 identifier: Upload_coverage_to_Codecov
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
@@ -306,6 +330,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to HCC
                 identifier: Upload_coverage_to_HCC
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
@@ -327,6 +357,12 @@ pipeline:
                 type: Run
                 name: Upload coverage to Codecov
                 identifier: Upload_coverage_to_Codecov
+                failureStrategies:
+                - onFailure:
+                    errors:
+                    - AllErrors
+                    action:
+                      type: Ignore
                 spec:
                   shell: Bash
                   command: |-
