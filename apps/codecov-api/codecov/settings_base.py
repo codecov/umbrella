@@ -298,7 +298,9 @@ CACHES = {
 # your ingress proxy strips X-Forwarded-For headers).
 TRUSTED_PROXY_DEPTH = get_config("setup", "http", "trusted_proxy_depth", default=0)
 
-SESSION_COOKIE_DOMAIN = None
+SESSION_COOKIE_DOMAIN = get_config(
+    "setup", "http", "cookies_domain", default=".codecov.io"
+)
 SESSION_COOKIE_SECURE = get_config("setup", "secure_cookie", default=True)
 
 SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
