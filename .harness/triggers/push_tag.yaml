@@ -1,0 +1,34 @@
+trigger:
+  name: Push Tag
+  identifier: push_tag
+  enabled: true
+  encryptedWebhookSecretIdentifier: ''
+  description: ''
+  tags: {}
+  orgIdentifier: codecov
+  projectIdentifier: codecov
+  pipelineIdentifier: umbrella_ci_coverage
+  source:
+    type: Webhook
+    spec:
+      type: Github
+      spec:
+        type: Push
+        spec:
+          connectorRef: codecov
+          autoAbortPreviousExecutions: false
+          payloadConditions: []
+          headerConditions: []
+          repoName: codecov/umbrella
+          actions: []
+          jexlCondition: <+trigger.payload.ref>.startsWith("refs/tags/prod-") || <+trigger.payload.ref>.startsWith("refs/tags/stage-")
+  inputYaml: |
+    pipeline:
+      identifier: umbrella_ci_coverage
+      properties:
+        ci:
+          codebase:
+            build:
+              type: tag
+              spec:
+                tag: <+trigger.payload.ref.replace("refs/tags/","")>
