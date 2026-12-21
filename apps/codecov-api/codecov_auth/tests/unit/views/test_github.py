@@ -44,7 +44,7 @@ def test_get_github_redirect(client, mocker, mock_redis, settings):
     SESSION_COOKIE_DOMAIN=settings_prod.SESSION_COOKIE_DOMAIN,
     SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies",
 )
-def test_get_github_redirect_session_cookie_is_host_only(
+def test_get_github_redirect_session_cookie_spans_login_hosts(
     client, mocker, mock_redis, settings
 ):
     settings.IS_ENTERPRISE = False
@@ -52,7 +52,7 @@ def test_get_github_redirect_session_cookie_is_host_only(
     response = client.get(reverse("github-login"))
 
     session_cookie = response.cookies["sessionid"]
-    assert session_cookie.get("domain") == ""
+    assert session_cookie.get("domain") == ".codecov.io"
     assert session_cookie.get("secure")
     assert session_cookie.get("httponly")
 
