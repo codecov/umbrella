@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -37,8 +38,10 @@ from django.urls import NoReverseMatch, path, reverse
 from django.utils.html import format_html, format_html_join
 
 from codecov.admin import deny_viewers
+from codecov_auth.models import Owner
 from core.models import Repository
 from shared.helpers.redis import get_redis_connection
+from shared.notification_health import WINDOW_BUCKETS, read_summary
 from shared.rate_limits.public_bot import PUBLIC_BOTS, top_repos_across_bots
 
 from . import conn as _conn
@@ -49,6 +52,8 @@ from .families import (
 )
 from .models import (
     CeleryBrokerQueue,
+    NotificationHealthOwner,
+    NotificationHealthRepo,
     PublicBotUsage,
     RedisLock,
     RedisQueue,
@@ -3644,3 +3649,238 @@ class UnackedQueueAdmin(admin.ModelAdmin):
             url,
             depth,
         )
+
+
+# ---- Notification health ---------------------------------------------------
+#
+# Read-only views over the snapshot `NotificationHealthSnapshotTask` writes to
+# Redis. Every page is two Redis calls plus one indexed lookup for names.
+
+
+def _format_seconds(value: float | None) -> str:
+    if value is None:
+        return "—"
+    if value < 60:
+        return f"{value:.1f}s"
+    minutes, seconds = divmod(int(round(value)), 60)
+    return f"{minutes}m {seconds:02d}s"
+
+
+def _format_rate(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1%}"
+
+
+def _parse_id_search(
+    search_term: str, prefixes: Sequence[str]
+) -> tuple[str, int] | None:
+    term = search_term.strip()
+    for prefix in prefixes:
+        if term.startswith(f"{prefix}:"):
+            value = term.split(":", 1)[1].strip()
+            return (prefix, int(value)) if value.isdigit() else None
+    if term.isdigit():
+        return prefixes[0], int(term)
+    return None
+
+
+def _notification_health_summary_context() -> dict[str, Any] | None:
+    summary = read_summary(get_redis_connection())
+    if summary is None:
+        return None
+    totals = summary.get("totals", {})
+    latency = summary.get("latency_seconds", {})
+    generated_at = summary.get("generated_at")
+    return {
+        "generated_at": (
+            datetime.fromtimestamp(generated_at, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+            if generated_at
+            else None
+        ),
+        "window_start": summary.get("window_start"),
+        "window_end": summary.get("window_end"),
+        "buckets": summary.get("buckets", 0),
+        "expected_buckets": summary.get("expected_buckets", WINDOW_BUCKETS),
+        "success_rate": _format_rate(totals.get("success_rate")),
+        "totals": totals,
+        "latency": [
+            (
+                f"P{round(float(q) * 100)}",
+                _format_seconds(latency.get("last_upload", {}).get(q)),
+                _format_seconds(latency.get("first_upload", {}).get(q)),
+            )
+            for q in ("0.5", "0.9", "0.95", "0.99")
+        ],
+        "upload_attempts": sorted(
+            summary.get("upload_attempts", {}).items(), key=lambda item: -item[1]
+        ),
+        "failure_errors": sorted(
+            summary.get("failure_errors", {}).items(), key=lambda item: -item[1]
+        ),
+    }
+
+
+def _owner_displays(ownerids: Iterable[int | None]) -> dict[int, str]:
+    ids = {o for o in ownerids if o}
+    if not ids:
+        return {}
+    return {
+        ownerid: f"{service}:{username}" if username else str(ownerid)
+        for ownerid, service, username in Owner.objects.filter(
+            ownerid__in=ids
+        ).values_list("ownerid", "service", "username")
+    }
+
+
+def _admin_link(viewname: str, object_id: int | None, label: str) -> str:
+    if object_id is None:
+        return "—"
+    try:
+        url = reverse(viewname, args=[object_id])
+    except NoReverseMatch:
+        return label
+    return format_html('<a href="{}">{}</a>', url, label)
+
+
+class NotificationHealthAdminMixin:
+    show_facets = admin.ShowFacets.NEVER
+    change_list_template = "admin/redis_admin/notificationhealth/change_list.html"
+    show_full_result_count = False
+    list_per_page = 50
+    list_display_links = None
+    ordering = ("-unsuccessful",)
+    sortable_by = ("commits", "unsuccessful", "p95_display")
+    search_prefixes: tuple[str, ...] = ()
+
+    @admin.display(description="success rate")
+    def success_rate_display(self, obj) -> str:
+        return _format_rate(obj.success_rate)
+
+    @admin.display(description="P50")
+    def p50_display(self, obj) -> str:
+        return _format_seconds(obj.p50)
+
+    @admin.display(description="P95", ordering="p95")
+    def p95_display(self, obj) -> str:
+        return _format_seconds(obj.p95)
+
+    @admin.display(description="P99")
+    def p99_display(self, obj) -> str:
+        return _format_seconds(obj.p99)
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+    def get_actions(self, request):
+        return {}
+
+    def get_search_results(self, request, queryset, search_term):
+        if not search_term.strip():
+            return queryset, False
+        parsed = _parse_id_search(search_term, self.search_prefixes)
+        if parsed is None:
+            return queryset.none(), False
+        field, value = parsed
+        return queryset.filter(**{field: value}), False
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = extra_context or {}
+        extra_context["notification_health"] = _notification_health_summary_context()
+        return super().changelist_view(request, extra_context=extra_context)
+
+
+@admin.register(NotificationHealthRepo)
+class NotificationHealthRepoAdmin(NotificationHealthAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "repo_link",
+        "owner_link",
+        "commits",
+        "unsuccessful",
+        "success_rate_display",
+        "sent",
+        "failed",
+        "not_notified",
+        "not_triggered",
+        "skipped",
+        "p50_display",
+        "p95_display",
+        "p99_display",
+        "errors",
+    )
+    search_fields = ("repoid",)
+    search_help_text = "repoid (e.g. 1234 or repoid:1234) or ownerid:5678."
+    search_prefixes = ("repoid", "ownerid")
+
+    @admin.display(description="repository")
+    def repo_link(self, obj: NotificationHealthRepo) -> str:
+        label = getattr(obj, "_repo_display", None) or str(obj.repoid)
+        return _admin_link("admin:core_repository_change", obj.repoid, label)
+
+    @admin.display(description="owner")
+    def owner_link(self, obj: NotificationHealthRepo) -> str:
+        label = getattr(obj, "_owner_display", None) or str(obj.ownerid)
+        return _admin_link("admin:codecov_auth_owner_change", obj.ownerid, label)
+
+    def get_queryset(self, request):
+        deny_viewers(request)
+        return NotificationHealthRepo.objects.all()
+
+    def get_changelist_instance(self, request):
+        cl = super().get_changelist_instance(request)
+        repos = _resolve_repo_displays(row.repoid for row in cl.result_list)
+        owners = _owner_displays(row.ownerid for row in cl.result_list)
+        for row in cl.result_list:
+            row._repo_display = repos.get(row.repoid)
+            row._owner_display = owners.get(row.ownerid)
+        return cl
+
+
+@admin.register(NotificationHealthOwner)
+class NotificationHealthOwnerAdmin(NotificationHealthAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "owner_link",
+        "repos_link",
+        "commits",
+        "unsuccessful",
+        "success_rate_display",
+        "sent",
+        "failed",
+        "not_notified",
+        "not_triggered",
+        "skipped",
+        "p50_display",
+        "p95_display",
+        "p99_display",
+        "errors",
+        "upload_errors",
+    )
+    search_fields = ("ownerid",)
+    search_help_text = "ownerid (e.g. 5678 or ownerid:5678)."
+    search_prefixes = ("ownerid",)
+
+    @admin.display(description="owner")
+    def owner_link(self, obj: NotificationHealthOwner) -> str:
+        label = getattr(obj, "_owner_display", None) or str(obj.ownerid)
+        return _admin_link("admin:codecov_auth_owner_change", obj.ownerid, label)
+
+    @admin.display(description="repos")
+    def repos_link(self, obj: NotificationHealthOwner) -> str:
+        url = reverse("admin:redis_admin_notificationhealthrepo_changelist")
+        query = urlencode({"q": f"ownerid:{obj.ownerid}"})
+        return format_html('<a href="{}?{}">{}</a>', url, query, obj.repo_count)
+
+    def get_queryset(self, request):
+        deny_viewers(request)
+        return NotificationHealthOwner.objects.all()
+
+    def get_changelist_instance(self, request):
+        cl = super().get_changelist_instance(request)
+        owners = _owner_displays(row.ownerid for row in cl.result_list)
+        for row in cl.result_list:
+            row._owner_display = owners.get(row.ownerid)
+        return cl

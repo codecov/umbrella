@@ -1,0 +1,51 @@
+{% extends "admin/change_list.html" %}
+
+{% block content %}
+  <div class="module" id="notification-health-summary">
+    {% if notification_health %}
+      <h2>
+        Last hour, all customers: {{ notification_health.success_rate }} notified
+        ({{ notification_health.buckets }}/{{ notification_health.expected_buckets }} buckets,
+        generated {{ notification_health.generated_at|default:"" }})
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Commits</th>
+            <th scope="col">Sent</th>
+            <th scope="col">Failed</th>
+            <th scope="col">Not notified</th>
+            <th scope="col">Not triggered</th>
+            <th scope="col">Skipped</th>
+            {% for label, last, first in notification_health.latency %}
+              <th scope="col">{{ label }} (last / first upload)</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>{{ notification_health.totals.commits }}</td>
+            <td>{{ notification_health.totals.sent }}</td>
+            <td>{{ notification_health.totals.failed }}</td>
+            <td>{{ notification_health.totals.not_notified }}</td>
+            <td>{{ notification_health.totals.not_triggered|default:0 }}</td>
+            <td>{{ notification_health.totals.skipped }}</td>
+            {% for label, last, first in notification_health.latency %}
+              <td>{{ last }} / {{ first }}</td>
+            {% endfor %}
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Failures by error:
+        {% for code, count in notification_health.failure_errors %}{{ code }} {{ count }}{% if not forloop.last %}, {% endif %}{% empty %}none{% endfor %}.
+        Upload API requests by error:
+        {% for code, count in notification_health.upload_attempts %}{{ code }} {{ count }}{% if not forloop.last %}, {% endif %}{% empty %}none{% endfor %}.
+      </p>
+    {% else %}
+      <h2>No notification health snapshot in Redis</h2>
+      <p>The snapshot task has not run recently. Check that <code>setup.notification_health.enabled</code> is set and the worker consuming its queue is up.</p>
+    {% endif %}
+  </div>
+  {{ block.super }}
+{% endblock %}

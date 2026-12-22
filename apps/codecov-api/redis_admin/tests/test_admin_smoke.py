@@ -27,6 +27,8 @@ from redis_admin.families import (
 )
 from redis_admin.models import (
     CeleryBrokerQueue,
+    NotificationHealthOwner,
+    NotificationHealthRepo,
     PublicBotUsage,
     RedisLock,
     RedisQueue,
@@ -62,6 +64,8 @@ def test_redis_admins_disable_django_facets():
         CeleryBrokerQueue,
         PublicBotUsage,
         UnackedQueueItem,
+        NotificationHealthRepo,
+        NotificationHealthOwner,
     ):
         assert admin.site._registry[model].show_facets is admin.ShowFacets.NEVER
 
