@@ -37,6 +37,7 @@ from tasks.ingest_testruns import ingest_testruns_task
 from tasks.manual_trigger import manual_trigger_task
 from tasks.mark_owner_for_deletion import mark_owner_for_deletion_task
 from tasks.new_user_activated import new_user_activated_task
+from tasks.notification_health_snapshot import notification_health_snapshot_task
 from tasks.notify import notify_task
 from tasks.notify_error import notify_error_task
 from tasks.partition_management import partition_management_task

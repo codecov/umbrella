@@ -170,6 +170,9 @@ timeseries_upsert_component_task_name = (
 )
 
 health_check_task_name = f"app.cron.{TaskConfigGroup.healthcheck.value}.HealthCheckTask"
+notification_health_snapshot_task_name = (
+    f"app.cron.{TaskConfigGroup.notification_health.value}.SnapshotTask"
+)
 
 # Daily cron tasks
 gh_app_webhook_check_task_name = (
@@ -464,6 +467,22 @@ class BaseCeleryConfig:
     )
 
     task_annotations = {
+        notification_health_snapshot_task_name: {
+            "soft_time_limit": get_config(
+                "setup",
+                "tasks",
+                TaskConfigGroup.notification_health.value,
+                "soft_timelimit",
+                default=240,
+            ),
+            "time_limit": get_config(
+                "setup",
+                "tasks",
+                TaskConfigGroup.notification_health.value,
+                "hard_timelimit",
+                default=270,
+            ),
+        },
         delete_owner_task_name: {
             "soft_time_limit": 4 * task_soft_time_limit,
             "time_limit": 4 * task_time_limit,
@@ -757,5 +776,14 @@ class BaseCeleryConfig:
         },
         health_check_task_name: {
             "queue": health_check_default_queue,
+        },
+        notification_health_snapshot_task_name: {
+            "queue": get_config(
+                "setup",
+                "tasks",
+                TaskConfigGroup.notification_health.value,
+                "queue",
+                default=task_default_queue,
+            )
         },
     }

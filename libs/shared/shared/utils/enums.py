@@ -37,6 +37,7 @@ class TaskConfigGroup(Enum):
     mark_owner_for_deletion = "mark_owner_for_deletion"
     new_user_activated = "new_user_activated"
     notify = "notify"
+    notification_health = "notification_health"
     profiling = "profiling"
     pulls = "pulls"
     reports = "reports"

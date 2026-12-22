@@ -26,6 +26,7 @@ def test_celery_config():
     assert hasattr(config, "worker_max_memory_per_child")
     assert sorted(config.task_routes.keys()) == [
         "app.cron.healthcheck.HealthCheckTask",
+        "app.cron.notification_health.SnapshotTask",
         "app.cron.profiling.*",
         "app.tasks.archive.*",
         "app.tasks.bundle_analysis.*",
