@@ -11,6 +11,7 @@ from django.db import models
 
 from shared.rate_limits.public_bot import RepoUsageRow
 
+from .notification_health_queryset import NotificationHealthQuerySet
 from .public_bot_usage_queryset import PublicBotUsageQuerySet, format_reset_at
 from .queryset import (
     CeleryBrokerQueueQuerySet,
@@ -367,3 +368,113 @@ class PublicBotUsage(models.Model):
 
     def save(self, *args, **kwargs):  # pragma: no cover - safety net
         raise RuntimeError("PublicBotUsage is read-only; saves are not supported.")
+
+
+def _top_errors(errors: dict[str, int] | None) -> str:
+    if not errors:
+        return ""
+    ranked = sorted(errors.items(), key=lambda item: item[1], reverse=True)
+    return ", ".join(f"{code}: {count}" for code, count in ranked[:5])
+
+
+class NotificationHealthManager(models.Manager):
+    kind = "repos"
+
+    def get_queryset(self):  # type: ignore[override]
+        return NotificationHealthQuerySet(self.model, kind=self.kind)
+
+
+class NotificationHealthOwnerManager(NotificationHealthManager):
+    kind = "owners"
+
+
+class NotificationHealthStatsMixin(models.Model):
+    commits = models.PositiveIntegerField(default=0)
+    sent = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    not_notified = models.PositiveIntegerField(default=0)
+    skipped = models.PositiveIntegerField(default=0)
+    unsuccessful = models.PositiveIntegerField(default=0)
+    success_rate = models.FloatField(null=True)
+    p50 = models.FloatField(null=True)
+    p90 = models.FloatField(null=True)
+    p95 = models.FloatField(null=True)
+    p99 = models.FloatField(null=True)
+    errors = models.CharField(max_length=512, blank=True)
+
+    class Meta:
+        abstract = True
+
+    @staticmethod
+    def stats_fields(stats: dict) -> dict:
+        return {
+            "commits": stats.get("commits", 0),
+            "sent": stats.get("sent", 0),
+            "failed": stats.get("failed", 0),
+            "not_notified": stats.get("not_notified", 0),
+            "skipped": stats.get("skipped", 0),
+            "unsuccessful": stats.get("unsuccessful", 0),
+            "success_rate": stats.get("success_rate"),
+            "p50": stats.get("p50"),
+            "p90": stats.get("p90"),
+            "p95": stats.get("p95"),
+            "p99": stats.get("p99"),
+            "errors": _top_errors(stats.get("errors")),
+        }
+
+    def save(self, *args, **kwargs):  # pragma: no cover - safety net
+        raise RuntimeError("Notification health rows are read-only.")
+
+
+class NotificationHealthRepo(NotificationHealthStatsMixin):
+    """One repository's notification outcomes over the snapshot window."""
+
+    repoid = models.BigIntegerField(primary_key=True)
+    ownerid = models.BigIntegerField(null=True)
+
+    objects = NotificationHealthManager()
+
+    class Meta:
+        managed = False
+        app_label = "redis_admin"
+        verbose_name = "Notification health (repository)"
+        verbose_name_plural = "Notification health (repositories)"
+        default_permissions = ("view",)
+
+    @classmethod
+    def from_stats(cls, repoid: int, stats: dict) -> "NotificationHealthRepo":
+        return cls(
+            repoid=repoid, ownerid=stats.get("ownerid"), **cls.stats_fields(stats)
+        )
+
+    def __str__(self) -> str:
+        return f"repo {self.repoid}"
+
+
+class NotificationHealthOwner(NotificationHealthStatsMixin):
+    """One owner's notification and upload outcomes over the snapshot window."""
+
+    ownerid = models.BigIntegerField(primary_key=True)
+    repo_count = models.PositiveIntegerField(default=0)
+    upload_errors = models.CharField(max_length=512, blank=True)
+
+    objects = NotificationHealthOwnerManager()
+
+    class Meta:
+        managed = False
+        app_label = "redis_admin"
+        verbose_name = "Notification health (owner)"
+        verbose_name_plural = "Notification health (owners)"
+        default_permissions = ("view",)
+
+    @classmethod
+    def from_stats(cls, ownerid: int, stats: dict) -> "NotificationHealthOwner":
+        return cls(
+            ownerid=ownerid,
+            repo_count=stats.get("repo_count", 0),
+            upload_errors=_top_errors(stats.get("upload_errors")),
+            **cls.stats_fields(stats),
+        )
+
+    def __str__(self) -> str:
+        return f"owner {self.ownerid}"
