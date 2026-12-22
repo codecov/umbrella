@@ -15,6 +15,7 @@
             <th scope="col">Sent</th>
             <th scope="col">Failed</th>
             <th scope="col">Not notified</th>
+            <th scope="col">Not triggered</th>
             <th scope="col">Skipped</th>
             {% for label, last, first in notification_health.latency %}
               <th scope="col">{{ label }} (last / first upload)</th>
@@ -27,6 +28,7 @@
             <td>{{ notification_health.totals.sent }}</td>
             <td>{{ notification_health.totals.failed }}</td>
             <td>{{ notification_health.totals.not_notified }}</td>
+            <td>{{ notification_health.totals.not_triggered|default:0 }}</td>
             <td>{{ notification_health.totals.skipped }}</td>
             {% for label, last, first in notification_health.latency %}
               <td>{{ last }} / {{ first }}</td>

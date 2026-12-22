@@ -50,6 +50,7 @@ SUMMARY = {
         "sent": 15,
         "failed": 4,
         "not_notified": 1,
+        "not_triggered": 3,
         "skipped": 0,
         "success_rate": 0.75,
     },
@@ -207,6 +208,7 @@ class NotificationHealthAdminTest(TestCase):
         body = response.content.decode()
         assert "75.0% notified" in body
         assert "12/12 buckets" in body
+        assert "Not triggered" in body
         assert "10m 10s / 11m 40s" in body
         assert "github:org-a/slow" in body
         assert "gitlab:org-b/other" in body

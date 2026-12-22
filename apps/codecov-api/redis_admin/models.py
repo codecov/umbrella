@@ -393,6 +393,7 @@ class NotificationHealthStatsMixin(models.Model):
     sent = models.PositiveIntegerField(default=0)
     failed = models.PositiveIntegerField(default=0)
     not_notified = models.PositiveIntegerField(default=0)
+    not_triggered = models.PositiveIntegerField(default=0)
     skipped = models.PositiveIntegerField(default=0)
     unsuccessful = models.PositiveIntegerField(default=0)
     success_rate = models.FloatField(null=True)
@@ -412,6 +413,7 @@ class NotificationHealthStatsMixin(models.Model):
             "sent": stats.get("sent", 0),
             "failed": stats.get("failed", 0),
             "not_notified": stats.get("not_notified", 0),
+            "not_triggered": stats.get("not_triggered", 0),
             "skipped": stats.get("skipped", 0),
             "unsuccessful": stats.get("unsuccessful", 0),
             "success_rate": stats.get("success_rate"),
