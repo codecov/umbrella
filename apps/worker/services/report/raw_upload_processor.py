@@ -18,6 +18,7 @@ def process_raw_upload(
     commit_yaml,
     raw_reports: ParsedRawReport,
     session: Session,
+    coverage_parsers: list[str] | None = None,
 ) -> Report:
     # ----------------------
     # Extract `git ls-files`
@@ -74,7 +75,9 @@ def process_raw_upload(
 
         try:
             report_from_file = process_report(
-                report=report_file, report_builder=report_builder_to_use
+                report=report_file,
+                report_builder=report_builder_to_use,
+                coverage_parsers=coverage_parsers,
             )
         except ReportExpiredException as r:
             r.filename = current_filename
