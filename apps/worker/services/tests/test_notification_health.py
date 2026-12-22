@@ -82,6 +82,17 @@ def seeded():
     notified(repo_b, "b4", 60, error="sn")
     upload(repo_b, "b5", 30)
     notified(repo_b, "b5", 60, error="int_oj")
+    # Processing finished but the finisher never triggered notify.
+    upload(repo_b, "b6", 30)
+    crumb(repo_b, "b6", 50, "uc", endpoint=None)
+    # Notify was triggered but never finished.
+    upload(repo_b, "b7", 30)
+    crumb(repo_b, "b7", 50, "uc", endpoint=None)
+    crumb(repo_b, "b7", 55, "nt", endpoint=None)
+    # Completed only for an earlier upload.
+    upload(repo_b, "b8", -100)
+    crumb(repo_b, "b8", -90, "uc", endpoint=None)
+    upload(repo_b, "b8", 30)
     crumb(repo_b, "bad1", 70, "pfr", error="br")
     crumb(repo_b, "bad2", 80, "pfr", error="br")
     # Worker-side errors without an endpoint aren't upload attempts.
@@ -104,6 +115,19 @@ def test_classify(latency, error, expected):
     assert classify(latency, error) == expected
 
 
+@pytest.mark.parametrize(
+    "completed,triggered,expected",
+    [
+        (True, False, Outcome.NOT_TRIGGERED),
+        (True, True, Outcome.NOT_NOTIFIED),
+        (False, True, Outcome.NOT_NOTIFIED),
+    ],
+)
+def test_classify_untriggered(completed, triggered, expected):
+    assert classify(None, None, completed, triggered) == expected
+    assert classify(None, "gce", completed, triggered) == Outcome.FAILED
+
+
 def test_latest_settled_bucket_end():
     now = datetime(2026, 12, 21, 12, 19, 59, tzinfo=UTC)
     assert latest_settled_bucket_end(now, 900) == int(
@@ -119,18 +143,27 @@ def test_compute_bucket(seeded):
     assert set(bucket["repos"]) == {a, b}
     repo_a = bucket["repos"][a]
     assert sorted(repo_a.pop("l")) == [30.0, 30.0, 95.0, 600.0]
-    assert repo_a == {"o": seeded["x"].ownerid, "s": 4, "f": 0, "n": 1, "k": 0, "e": {}}
+    assert repo_a == {
+        "o": seeded["x"].ownerid,
+        "s": 4,
+        "f": 0,
+        "n": 1,
+        "t": 0,
+        "k": 0,
+        "e": {},
+    }
     assert bucket["repos"][b] == {
         "o": seeded["y"].ownerid,
         "s": 0,
         "f": 2,
-        "n": 2,
+        "n": 4,
+        "t": 1,
         "k": 1,
         "e": {"gce": 1, "int_or": 1},
         "l": [],
     }
     assert sorted(bucket["first_upload_latencies"]) == [30.0, 95.0, 600.0, 690.0]
-    assert bucket["uploads"]["errors"] == {"none": 11, "br": 2, "cnf": 1}
+    assert bucket["uploads"]["errors"] == {"none": 14, "br": 2, "cnf": 1}
     assert bucket["uploads"]["owners"] == {
         str(seeded["x"].ownerid): {"cnf": 1},
         str(seeded["y"].ownerid): {"br": 2},
@@ -158,12 +191,13 @@ def test_build_snapshot(seeded):
 
     assert summary["buckets"] == 2
     assert summary["totals"]["sent"] == 4
-    assert summary["totals"]["attempted"] == 9
-    assert summary["totals"]["success_rate"] == pytest.approx(4 / 9)
+    assert summary["totals"]["attempted"] == 11
+    assert summary["totals"]["not_triggered"] == 1
+    assert summary["totals"]["success_rate"] == pytest.approx(4 / 11)
     assert summary["failure_errors"] == {"gce": 1, "int_or": 1}
     assert summary["latency_seconds"]["last_upload"]["0.5"] == 62.5
     assert summary["latency_seconds"]["first_upload"]["0.5"] == 347.5
-    assert summary["upload_attempts"] == {"none": 11, "br": 2, "cnf": 1}
+    assert summary["upload_attempts"] == {"none": 14, "br": 2, "cnf": 1}
 
     top = summary["top"]
     assert [r["repoid"] for r in top["slowest_repos"]] == [a]
@@ -187,7 +221,7 @@ def test_build_snapshot(seeded):
     assert top["upload_error_owners"][0]["upload_errors"] == {"br": 2}
 
     assert repos[a]["ownerid"] == x
-    assert repos[b]["unsuccessful"] == 4
+    assert repos[b]["unsuccessful"] == 6
     assert owners[x]["repos"] == [a]
     assert owners[x]["upload_errors"] == {"cnf": 1}
     assert owners[y]["repo_count"] == 1

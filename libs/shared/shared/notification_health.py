@@ -53,6 +53,9 @@ class Outcome(StrEnum):
     SENT = "sent"
     FAILED = "failed"
     NOT_NOTIFIED = "not_notified"
+    # Processing finished but the finisher chose not to notify (pending
+    # uploads, manual_trigger, after_n_builds, ...).
+    NOT_TRIGGERED = "not_triggered"
     SKIPPED = "skipped"
 
 
@@ -91,6 +94,7 @@ class NotificationStats:
     sent: int = 0
     failed: int = 0
     not_notified: int = 0
+    not_triggered: int = 0
     skipped: int = 0
     errors: dict[str, int] = field(default_factory=dict)
     latencies: list[float] = field(default_factory=list)
@@ -105,6 +109,8 @@ class NotificationStats:
                 self.failed += 1
             case Outcome.NOT_NOTIFIED:
                 self.not_notified += 1
+            case Outcome.NOT_TRIGGERED:
+                self.not_triggered += 1
             case Outcome.SKIPPED:
                 self.skipped += 1
         if outcome == Outcome.FAILED and error:
@@ -114,6 +120,7 @@ class NotificationStats:
         self.sent += other.sent
         self.failed += other.failed
         self.not_notified += other.not_notified
+        self.not_triggered += other.not_triggered
         self.skipped += other.skipped
         for error, count in other.errors.items():
             self.errors[error] = self.errors.get(error, 0) + count
@@ -121,7 +128,13 @@ class NotificationStats:
 
     @property
     def commits(self) -> int:
-        return self.sent + self.failed + self.not_notified + self.skipped
+        return (
+            self.sent
+            + self.failed
+            + self.not_notified
+            + self.not_triggered
+            + self.skipped
+        )
 
     @property
     def attempted(self) -> int:
@@ -140,6 +153,7 @@ class NotificationStats:
             "s": self.sent,
             "f": self.failed,
             "n": self.not_notified,
+            "t": self.not_triggered,
             "k": self.skipped,
             "e": self.errors,
             "l": self.latencies,
@@ -151,6 +165,7 @@ class NotificationStats:
             sent=data.get("s", 0),
             failed=data.get("f", 0),
             not_notified=data.get("n", 0),
+            not_triggered=data.get("t", 0),
             skipped=data.get("k", 0),
             errors=dict(data.get("e", {})),
             latencies=list(data.get("l", [])),
@@ -163,6 +178,7 @@ class NotificationStats:
             "sent": self.sent,
             "failed": self.failed,
             "not_notified": self.not_notified,
+            "not_triggered": self.not_triggered,
             "skipped": self.skipped,
             "attempted": self.attempted,
             "unsuccessful": self.unsuccessful,

@@ -55,12 +55,20 @@ crumbs AS (
                AND (b.breadcrumb_data->>'error' IS NULL
                     OR b.breadcrumb_data->>'error' <> ALL(%(non_terminal)s))
                AS is_notify,
+           b.breadcrumb_data->>'milestone' = %(complete_milestone)s
+               AND b.breadcrumb_data->>'error' IS NULL AS is_complete,
+           b.breadcrumb_data->>'milestone' = %(trigger_milestone)s AS is_trigger,
            b.breadcrumb_data->>'error' AS error
     FROM upload_breadcrumbs_uploadbreadcrumb b
     JOIN bucket_commits c
       ON c.repo_id = b.repo_id AND c.commit_sha = b.commit_sha
     WHERE b.created_at >= %(lookback)s AND b.created_at < %(now)s
-      AND b.breadcrumb_data->>'milestone' IN (%(upload_milestone)s, %(notify_milestone)s)
+      AND b.breadcrumb_data->>'milestone' IN (
+          %(upload_milestone)s,
+          %(notify_milestone)s,
+          %(complete_milestone)s,
+          %(trigger_milestone)s
+      )
 ),
 ranked AS (
     SELECT *,
@@ -77,7 +85,9 @@ commits AS (
            ) AS sent_at,
            (array_agg(error ORDER BY created_at DESC) FILTER (
                WHERE is_notify AND error IS NOT NULL AND created_at >= last_upload_at
-           ))[1] AS last_error
+           ))[1] AS last_error,
+           bool_or(is_complete AND created_at >= last_upload_at) AS completed,
+           bool_or(is_trigger AND created_at >= last_upload_at) AS triggered
     FROM ranked
     GROUP BY repo_id, commit_sha
     HAVING max(last_upload_at) < %(end)s
@@ -86,7 +96,9 @@ SELECT c.repo_id,
        r.ownerid,
        extract(epoch FROM c.sent_at - c.last_upload_at) AS latency,
        extract(epoch FROM c.sent_at - c.first_upload_at) AS first_upload_latency,
-       c.last_error
+       c.last_error,
+       c.completed,
+       c.triggered
 FROM commits c
 LEFT JOIN repos r ON r.repoid = c.repo_id
 """
@@ -123,13 +135,22 @@ class EntityName:
     repo: str = ""
 
 
-def classify(latency: float | None, last_error: str | None) -> Outcome:
+def classify(
+    latency: float | None,
+    last_error: str | None,
+    completed: bool = False,
+    triggered: bool = False,
+) -> Outcome:
     if latency is not None:
         return Outcome.SENT
     if last_error == Errors.SKIPPED_NOTIFICATIONS.value:
         return Outcome.SKIPPED
     if last_error:
         return Outcome.FAILED
+    # The finisher skips notify without a breadcrumb when uploads are still
+    # pending or the yaml defers it (manual_trigger, after_n_builds).
+    if completed and not triggered:
+        return Outcome.NOT_TRIGGERED
     return Outcome.NOT_NOTIFIED
 
 
@@ -165,16 +186,24 @@ def compute_bucket(
         "now": now,
         "upload_milestone": Milestones.WAITING_FOR_COVERAGE_UPLOAD.value,
         "notify_milestone": Milestones.NOTIFICATIONS_SENT.value,
+        "complete_milestone": Milestones.UPLOAD_COMPLETE.value,
+        "trigger_milestone": Milestones.NOTIFICATIONS_TRIGGERED.value,
         "non_terminal": list(NON_TERMINAL_ERRORS),
     }
     repos: dict[int, NotificationStats] = {}
     repo_owner: dict[int, int | None] = {}
     first_upload_latencies: list[float] = []
-    for repo_id, ownerid, latency, first_latency, last_error in _fetch(
-        BUCKET_COMMITS_SQL, params, statement_timeout_ms
-    ):
+    for (
+        repo_id,
+        ownerid,
+        latency,
+        first_latency,
+        last_error,
+        completed,
+        triggered,
+    ) in _fetch(BUCKET_COMMITS_SQL, params, statement_timeout_ms):
         latency = _seconds(latency)
-        outcome = classify(latency, last_error)
+        outcome = classify(latency, last_error, bool(completed), bool(triggered))
         repos.setdefault(repo_id, NotificationStats()).add(outcome, last_error, latency)
         repo_owner[repo_id] = ownerid
         if outcome == Outcome.SENT and first_latency is not None:

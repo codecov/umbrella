@@ -43,13 +43,15 @@ def test_stats_add_merge_and_summary():
     stats.add(Outcome.FAILED, "gce", None)
     stats.add(Outcome.NOT_NOTIFIED, None, None)
     stats.add(Outcome.SKIPPED, "sn", None)
+    stats.add(Outcome.NOT_TRIGGERED, None, None)
 
     other = NotificationStats.from_bucket(stats.to_bucket())
     other.add(Outcome.FAILED, "rmb", None)
     stats.merge(other)
 
     summary = stats.to_summary()
-    assert summary["commits"] == 11
+    assert summary["commits"] == 13
+    assert summary["not_triggered"] == 2
     assert summary["sent"] == 4
     assert summary["failed"] == 3
     assert summary["not_notified"] == 2
