@@ -79,6 +79,7 @@ class Upload(CodecovBaseModel, MixinBaseClass):
     upload_type = Column(types.String(100), nullable=False)
     state_id = Column(types.Integer)
     upload_type_id = Column(types.Integer)
+    coverage_parser = Column(types.Text)
 
     @cached_property
     def flag_names(self) -> list[str]:

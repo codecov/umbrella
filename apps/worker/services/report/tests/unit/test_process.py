@@ -311,6 +311,43 @@ class TestProcessRawUploadFlags:
         assert master.sessions[0].flags == ["docker"]
 
 
+class TestProcessRawUploadCoverageParsers:
+    def test_collects_unique_parsers_in_order(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=coverage.lcov\n"
+            b"SF:a.py\nDA:1,1\nend_of_record\n"
+            b"<<<<<< EOF\n"
+            b"# path=coverage.json\n"
+            b'{"coverage": {"b.py": [null, 1]}}\n'
+            b"<<<<<< EOF\n"
+            b"# path=unknown.txt\n"
+            b"not a coverage report\n"
+            b"<<<<<< EOF\n"
+            b"# path=other.lcov\n"
+            b"SF:c.py\nDA:1,0\nend_of_record\n"
+            b"<<<<<< EOF\n"
+        )
+        coverage_parsers: list[str] = []
+        report = process.process_raw_upload(
+            UserYaml({}), parsed_report, Session(), coverage_parsers
+        )
+
+        assert sorted(report.files) == ["a.py", "b.py", "c.py"]
+        assert coverage_parsers == ["LcovProcessor", "VOneProcessor"]
+
+    def test_no_parsers_when_report_is_empty(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=unknown.txt\nnot a coverage report\n<<<<<< EOF\n"
+        )
+        coverage_parsers: list[str] = []
+        with pytest.raises(ReportEmptyError):
+            process.process_raw_upload(
+                UserYaml({}), parsed_report, Session(), coverage_parsers
+            )
+
+        assert coverage_parsers == []
+
+
 class TestProcessReport:
     @pytest.mark.parametrize("report", [b"<idk>", b"<?xml", b""])
     def test_emptys(self, report):

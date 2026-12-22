@@ -136,7 +136,9 @@ def report_type_matching(
 
 
 def process_report(
-    report: ParsedUploadedReportFile, report_builder: ReportBuilder
+    report: ParsedUploadedReportFile,
+    report_builder: ReportBuilder,
+    coverage_parsers: list[str] | None = None,
 ) -> Report | None:
     report_filename = report.filename or ""
     first_line = remove_non_ascii(report.get_first_line().decode(errors="replace"))
@@ -212,6 +214,11 @@ def process_report(
                 RAW_REPORT_PROCESSOR_COUNTER.labels(
                     processor=processor_name, result="success"
                 ).inc()
+                if (
+                    coverage_parsers is not None
+                    and processor_name not in coverage_parsers
+                ):
+                    coverage_parsers.append(processor_name)
                 return report_builder_session.output_report()
             except CorruptRawReportError as e:
                 log.warning(

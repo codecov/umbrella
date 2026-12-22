@@ -124,6 +124,7 @@ class ProcessingResult:
     session: Session
     report: Report | None = None
     error: ProcessingError | None = None
+    coverage_parser: str | None = None
 
 
 @dataclass
@@ -650,7 +651,12 @@ class ReportService(BaseReportService):
 
         log.debug("Retrieved report for processing from url %s", archive_url)
         try:
-            result.report = process_raw_upload(self.current_yaml, raw_report, session)
+            coverage_parsers: list[str] = []
+            result.report = process_raw_upload(
+                self.current_yaml, raw_report, session, coverage_parsers
+            )
+            if coverage_parsers:
+                result.coverage_parser = ",".join(coverage_parsers)
 
             log.info(
                 "Successfully processed report",

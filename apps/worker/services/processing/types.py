@@ -37,6 +37,7 @@ class ProcessingResult(TypedDict):
     arguments: UploadArguments
     successful: bool
     error: NotRequired[ProcessingErrorDict]
+    coverage_parser: NotRequired[str]
 
 
 @dataclass

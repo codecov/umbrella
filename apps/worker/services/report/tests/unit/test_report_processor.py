@@ -2,6 +2,7 @@ import pytest
 
 from services.report.languages.helpers import remove_non_ascii
 from services.report.parser.types import ParsedUploadedReportFile
+from services.report.report_builder import ReportBuilder
 from services.report.report_processor import process_report, report_type_matching
 
 xcode_report = b"""/Users/distiller/project/Auth0/A0ChallengeGenerator.m:
@@ -61,3 +62,21 @@ def test_empty_json():
     raw_report = ParsedUploadedReportFile(filename="name", file_contents=b"[]")
     report = process_report(raw_report, None)
     assert report is None
+
+
+def test_process_report_records_coverage_parser():
+    report_builder = ReportBuilder(
+        current_yaml=None, sessionid=0, ignored_lines={}, path_fixer=str
+    )
+    coverage_parsers: list[str] = []
+    lcov = ParsedUploadedReportFile(
+        filename="coverage.lcov", file_contents=b"SF:a.py\nDA:1,1\nend_of_record\n"
+    )
+
+    assert process_report(lcov, report_builder, coverage_parsers) is not None
+    assert process_report(lcov, report_builder, coverage_parsers) is not None
+    assert coverage_parsers == ["LcovProcessor"]
+
+    unknown = ParsedUploadedReportFile(filename="name", file_contents=b"{}")
+    assert process_report(unknown, report_builder, coverage_parsers) is None
+    assert coverage_parsers == ["LcovProcessor"]

@@ -196,12 +196,14 @@ class TestBreadcrumbData:
             uploader="codecov-cli",
             error=Errors.UNKNOWN,
             error_text="An unknown error occurred.",
+            coverage_parser="CoberturaProcessor",
         )
         assert data.milestone == Milestones.FETCHING_COMMIT_DETAILS
         assert data.endpoint == Endpoints.CREATE_COMMIT
         assert data.uploader == "codecov-cli"
         assert data.error == Errors.UNKNOWN
         assert data.error_text == "An unknown error occurred."
+        assert data.coverage_parser == "CoberturaProcessor"
 
     def test_valid_some_fields(self):
         data = BreadcrumbData(
@@ -213,6 +215,12 @@ class TestBreadcrumbData:
         assert data.uploader is None
         assert data.error is None
         assert data.error_text is None
+        assert data.coverage_parser is None
+
+    def test_valid_coverage_parser_only(self):
+        data = BreadcrumbData(coverage_parser="LcovProcessor")
+        assert data.coverage_parser == "LcovProcessor"
+        assert data.model_dump() == {"coverage_parser": "LcovProcessor"}
 
     def test_invalid_empty(self):
         with pytest.raises(PydanticValidationError) as excinfo:
@@ -239,6 +247,13 @@ class TestBreadcrumbData:
                 {
                     "error": Errors.REPO_NOT_FOUND,
                     "error_text": "",
+                },
+                "field must not be empty.",
+            ),
+            (
+                {
+                    "milestone": Milestones.PROCESSING_UPLOAD,
+                    "coverage_parser": "",
                 },
                 "field must not be empty.",
             ),
@@ -283,6 +298,7 @@ class TestBreadcrumbData:
             uploader="codecov-cli",
             error=Errors.UNKNOWN,
             error_text="An unknown error occurred.",
+            coverage_parser="CoberturaProcessor",
         )
         dumped_data = data.model_dump()
         expected_data = {
@@ -291,6 +307,7 @@ class TestBreadcrumbData:
             "uploader": "codecov-cli",
             "error": Errors.UNKNOWN.value,
             "error_text": "An unknown error occurred.",
+            "coverage_parser": "CoberturaProcessor",
         }
         assert dumped_data == expected_data
 

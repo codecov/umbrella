@@ -134,7 +134,7 @@ class UploadProcessorTask(BaseCodecovTask, name=upload_processor_task_name):
                 )
 
         try:
-            return process_upload(
+            result = process_upload(
                 on_processing_error,
                 db_session,
                 int(repoid),
@@ -161,6 +161,16 @@ class UploadProcessorTask(BaseCodecovTask, name=upload_processor_task_name):
                 error_text=repr(e),
             )
             raise
+
+        if coverage_parser := result.get("coverage_parser"):
+            self._call_upload_breadcrumb_task(
+                commit_sha=commitid,
+                repo_id=repoid,
+                milestone=Milestones.PROCESSING_UPLOAD,
+                upload_ids=[arguments["upload_id"]],
+                coverage_parser=coverage_parser,
+            )
+        return result
 
 
 RegisteredUploadTask = celery_app.register_task(UploadProcessorTask())
