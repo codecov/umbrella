@@ -15,6 +15,7 @@ from shared.celery_config import (
     brolly_stats_rollup_task_name,
     gh_app_webhook_check_task_name,
     health_check_task_name,
+    notification_health_snapshot_task_name,
     partition_management_task_name,
     process_owners_to_be_deleted_cron_task_name,
 )
@@ -133,6 +134,17 @@ def _beat_schedule():
             "kwargs": {
                 "cron_task_generation_time_iso": BeatLazyFunc(get_utc_now_as_iso_format)
             },
+        }
+
+    if get_config("setup", "notification_health", "enabled", default=False):
+        beat_schedule["notification_health_snapshot"] = {
+            "task": notification_health_snapshot_task_name,
+            "schedule": crontab(minute="*/5"),
+            "kwargs": {
+                "cron_task_generation_time_iso": BeatLazyFunc(get_utc_now_as_iso_format)
+            },
+            # A run that waits longer than one interval is superseded by the next.
+            "options": {"expires": 240},
         }
 
     if get_config("setup", "cache_rollup", "enabled", default=False):
