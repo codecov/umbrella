@@ -164,6 +164,7 @@ class ReportSession(
     upload_extras = models.JSONField(default=dict)
     state_id = models.IntegerField(null=True, choices=UploadState.choices())
     upload_type_id = models.IntegerField(null=True, choices=UploadType.choices())
+    coverage_parser = models.TextField(null=True)
 
     class Meta:
         app_label = REPORTS_APP_LABEL
