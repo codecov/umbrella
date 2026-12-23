@@ -1,16 +1,29 @@
 from unittest.mock import call, patch
 
+import pytest
 from django.core import signing
 from django.http.cookie import SimpleCookie
 from django.test import TestCase
 from django.urls import reverse
+from prometheus_client import REGISTRY
 
 from codecov_auth.models import Owner
 from codecov_auth.views.bitbucket import BitbucketLoginView
 from shared.torngit.bitbucket import Bitbucket
 from shared.torngit.exceptions import (
     TorngitClientGeneralError,
+    TorngitServerUnreachableError,
 )
+
+
+def _login_callbacks(outcome):
+    return (
+        REGISTRY.get_sample_value(
+            "api_login_callbacks_total",
+            labels={"service": "bitbucket", "outcome": outcome},
+        )
+        or 0
+    )
 
 
 def test_get_bitbucket_redirect(client, settings, mocker):
@@ -48,11 +61,13 @@ def test_get_bitbucket_redirect_bitbucket_error(client, settings, mocker):
     settings.BITBUCKET_REDIRECT_URI = "http://localhost"
     settings.BITBUCKET_CLIENT_ID = "testqmo19ebdkseoby"
     settings.BITBUCKET_CLIENT_SECRET = "testfi8hzehvz453qj8mhv21ca4rf83f"
+    errors_before = _login_callbacks("provider_error")
     url = reverse("bitbucket-login")
     res = client.get(url, SERVER_NAME="localhost:8000")
     assert res.status_code == 302
     assert "_bb_oauth_state" not in res.cookies
     assert res.url == url
+    assert _login_callbacks("provider_error") == errors_before
 
 
 async def fake_get_authenticated_user():
@@ -132,6 +147,7 @@ def test_get_bitbucket_already_token(client, settings, mocker, db, mock_redis):
     mock_create_user_onboarding_metric = mocker.patch(
         "shared.django_apps.codecov_metrics.service.codecov_metrics.UserOnboardingMetricsService.create_user_onboarding_metric"
     )
+    success_before = _login_callbacks("success")
 
     res = client.get(
         url,
@@ -139,6 +155,7 @@ def test_get_bitbucket_already_token(client, settings, mocker, db, mock_redis):
         SERVER_NAME="localhost:8000",
     )
     assert res.status_code == 302
+    assert _login_callbacks("success") == success_before + 1
     assert res.url == "dashboard.value/bb"
     assert "_bb_oauth_state" in res.cookies
     cookie = res.cookies["_bb_oauth_state"]
@@ -209,6 +226,7 @@ def test_get_bitbucket_state_mismatch(client, settings, mocker, db, mock_redis):
             )
         }
     )
+    mismatch_before = _login_callbacks("state_mismatch")
     res = client.get(
         url,
         {"code": "auth_code_from_bitbucket", "state": "attacker_injected_state"},
@@ -217,6 +235,39 @@ def test_get_bitbucket_state_mismatch(client, settings, mocker, db, mock_redis):
     assert res.status_code == 302
     assert res.url == "/login/bitbucket"
     assert not mocked_get.called
+    assert _login_callbacks("state_mismatch") == mismatch_before + 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TorngitClientGeneralError(400, {}, "bad request"),
+        TorngitServerUnreachableError(),
+    ],
+)
+def test_get_bitbucket_callback_provider_error(client, settings, mocker, db, error):
+    mocker.patch.object(Bitbucket, "generate_access_token", side_effect=error)
+    settings.BITBUCKET_REDIRECT_URI = "http://localhost"
+    settings.COOKIE_SECRET = "cookie-secret"
+    client.cookies = SimpleCookie(
+        {
+            "_bb_oauth_state": signing.get_cookie_signer(salt="_bb_oauth_state").sign(
+                "legit_state"
+            )
+        }
+    )
+    errors_before = _login_callbacks("provider_error")
+
+    url = reverse("bitbucket-login")
+    res = client.get(
+        url,
+        {"code": "auth_code_from_bitbucket", "state": "legit_state"},
+        SERVER_NAME="localhost:8000",
+    )
+
+    assert res.status_code == 302
+    assert res.url == url
+    assert _login_callbacks("provider_error") == errors_before + 1
 
 
 class TestBitbucketLoginView(TestCase):

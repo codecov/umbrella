@@ -23,11 +23,22 @@ from shared.encryption.token import encode_token
 from shared.events.amplitude import AmplitudeEventPublisher
 from shared.helpers.redis import get_redis_connection
 from shared.license import LICENSE_ERRORS_MESSAGES, get_current_license
+from shared.metrics import Counter, inc_counter
 from utils.config import get_config
 from utils.encryption import encryptor
 from utils.services import get_long_service_name, get_short_service_name
 
 log = logging.getLogger(__name__)
+
+LOGIN_CALLBACKS = Counter(
+    "api_login_callbacks",
+    "OAuth login callbacks from git providers, by service and outcome",
+    ["service", "outcome"],
+)
+
+
+def record_login_callback(service: str, outcome: str) -> None:
+    inc_counter(LOGIN_CALLBACKS, labels={"service": service, "outcome": outcome})
 
 
 class StateMixin:
@@ -124,13 +135,17 @@ class StateMixin:
         state_from_session = self.request.session.get(self._session_key(), None)
         return state_from_session and state == state_from_session
 
-    def get_redirection_url_from_state(self, state: str) -> tuple[str, bool]:
+    def get_redirection_url_from_state(
+        self, state: str, record_outcome: bool = True
+    ) -> tuple[str, bool]:
         cached_url = self.redis.get(self._get_key_redis(state))
 
         if not cached_url:
             # we come here after an installation event if the setup url is not set correctly, in that case we usually don't
             # have the state set, because that only happens when users try to login, therefore we should just ignore
             # this case and redirect them to what the setup url should be
+            if record_outcome:
+                record_login_callback(self.service, "state_not_found")
             return (
                 f"{settings.CODECOV_DASHBOARD_URL}/{get_short_service_name(self.service)}",
                 False,
@@ -146,6 +161,8 @@ class StateMixin:
             log.warning(
                 "Warning: login request is missing state or has disagreeing state"
             )
+            if record_outcome:
+                record_login_callback(self.service, "state_mismatch")
             return (
                 f"{settings.CODECOV_DASHBOARD_URL}",
                 False,
@@ -155,7 +172,9 @@ class StateMixin:
         return (cached_url.decode("utf-8"), True)
 
     def remove_state(self, state: str, delay: int = 0) -> None:
-        redirection_url, _ = self.get_redirection_url_from_state(state)
+        redirection_url, _ = self.get_redirection_url_from_state(
+            state, record_outcome=False
+        )
         if delay == 0:
             self.redis.delete(self._get_key_redis(state))
         else:
@@ -236,6 +255,7 @@ class LoginMixin:
                 # that just OAuth-ed.
                 logout(request)
                 login(request, owner.user)
+                record_login_callback(self.service, "success")
                 return
         # else we do not have a currently authenticated user
         else:
@@ -263,6 +283,7 @@ class LoginMixin:
 
         self.delete_expired_sessions_and_django_sessions(owner)
         self.store_login_session(owner)
+        record_login_callback(self.service, "success")
 
     def get_and_modify_owner(self, user_dict: dict, request: HttpRequest) -> Owner:
         user_orgs = user_dict["orgs"]

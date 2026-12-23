@@ -7,7 +7,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.views import View
 
-from codecov_auth.views.base import LoginMixin
+from codecov_auth.views.base import LoginMixin, record_login_callback
 from shared.django_apps.codecov_metrics.service.codecov_metrics import (
     UserOnboardingMetricsService,
 )
@@ -81,6 +81,7 @@ class BitbucketLoginView(View, LoginMixin):
         expected_state = request.get_signed_cookie("_bb_oauth_state", default=None)
         if not expected_state or request.GET.get("state") != expected_state:
             log.warning("Bitbucket OAuth state mismatch — possible CSRF attempt")
+            record_login_callback(self.service, "state_mismatch")
             return redirect(reverse("bitbucket-login"))
         code = request.GET.get("code")
         token = repo_service.generate_access_token(
@@ -114,7 +115,11 @@ class BitbucketLoginView(View, LoginMixin):
                 return self.redirect_to_bitbucket_step(request)
         except TorngitServerFailureError:
             log.warning("Bitbucket not available for login")
+            if request.GET.get("code"):
+                record_login_callback(self.service, "provider_error")
             return redirect(reverse("bitbucket-login"))
         except TorngitClientGeneralError:
             log.warning("Bitbucket OAuth error during login")
+            if request.GET.get("code"):
+                record_login_callback(self.service, "provider_error")
             return redirect(reverse("bitbucket-login"))
