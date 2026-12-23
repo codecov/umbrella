@@ -7,7 +7,7 @@ from django.conf import settings
 from django.shortcuts import redirect
 from django.views import View
 
-from codecov_auth.views.base import LoginMixin, StateMixin
+from codecov_auth.views.base import LoginMixin, StateMixin, record_login_callback
 from shared.django_apps.codecov_metrics.service.codecov_metrics import (
     UserOnboardingMetricsService,
 )
@@ -78,6 +78,7 @@ class GitlabLoginView(LoginMixin, StateMixin, View):
             user_dict = self.fetch_user_data(request, code)
         except TorngitError:
             log.warning("Unable to log in due to problem on Gitlab", exc_info=True)
+            record_login_callback(self.service, "provider_error")
             return redirect(self.error_redirection_page)
         user = self.get_and_modify_owner(user_dict, request)
         redirection_url, is_valid = self.get_redirection_url_from_state(state)

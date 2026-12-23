@@ -8,6 +8,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
+from prometheus_client import REGISTRY
 
 from codecov import settings_prod
 from codecov_auth.models import Owner
@@ -22,6 +23,16 @@ from shared.torngit.exceptions import TorngitClientGeneralError
 def _get_state_from_redis(mock_redis):
     key_redis = mock_redis.keys("*")[0].decode()
     return key_redis.replace("oauth-state-", "")
+
+
+def _login_callbacks(outcome):
+    return (
+        REGISTRY.get_sample_value(
+            "api_login_callbacks_total",
+            labels={"service": "github", "outcome": outcome},
+        )
+        or 0
+    )
 
 
 @override_settings(GITHUB_CLIENT_ID="testclientid")
@@ -202,10 +213,14 @@ def test_get_github_already_with_code(client, mocker, db, mock_redis, settings):
     session["github_oauth_state"] = "abc"
     session.save()
 
+    success_before = _login_callbacks("success")
+    mismatch_before = _login_callbacks("state_mismatch")
     url = reverse("github-login")
     mock_redis.setex("oauth-state-abc", 300, "http://localhost:3000/gh")
     res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
     assert res.status_code == 302
+    assert _login_callbacks("success") == success_before + 1
+    assert _login_callbacks("state_mismatch") == mismatch_before
 
     owner = Owner.objects.get(pk=client.session["current_owner_id"])
     assert owner.username == "ThiagoCodecov"
@@ -265,19 +280,41 @@ def test_get_github_already_with_code_github_error(
     mock_redis.setex("oauth-state-abc", 300, "http://localhost:3000/gh")
 
     mocker.patch.object(Github, "get_authenticated_user", side_effect=helper_func)
+    errors_before = _login_callbacks("provider_error")
     url = reverse("github-login")
     res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
     assert res.status_code == 302
+    assert _login_callbacks("provider_error") == errors_before + 1
 
     assert "current_owner_id" not in client.session
     assert res.url == "/"
 
 
 def test_state_not_known(client, mocker, db, mock_redis, settings):
+    not_found_before = _login_callbacks("state_not_found")
     url = reverse("github-login")
     res = client.get(url, {"code": "aaaaaaa", "state": "doesnt exist"})
     assert res.status_code == 302
     assert "current_owner_id" not in client.session
+    assert _login_callbacks("state_not_found") == not_found_before + 1
+
+
+def test_state_missing_from_session(client, mocker, db, mock_redis, settings):
+    settings.CODECOV_DASHBOARD_URL = "http://localhost:3000"
+    get_user = mocker.patch.object(Github, "get_authenticated_user")
+    mock_redis.setex("oauth-state-abc", 300, "http://localhost:3000/gh")
+    mismatch_before = _login_callbacks("state_mismatch")
+    success_before = _login_callbacks("success")
+
+    url = reverse("github-login")
+    res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
+
+    assert res.status_code == 302
+    assert res.url == "http://localhost:3000"
+    assert "current_owner_id" not in client.session
+    assert not get_user.called
+    assert _login_callbacks("state_mismatch") == mismatch_before + 1
+    assert _login_callbacks("success") == success_before
 
 
 @freeze_time("2023-02-01T00:00:00")
@@ -518,7 +555,9 @@ def test_get_github_missing_access_token(client, mocker, db, mock_redis, setting
     session = client.session
     session["github_oauth_state"] = "abc"
     session.save()
+    errors_before = _login_callbacks("provider_error")
     url = reverse("github-login")
     res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
     assert res.status_code == 302
     assert res.headers["Location"] == "/"
+    assert _login_callbacks("provider_error") == errors_before + 1

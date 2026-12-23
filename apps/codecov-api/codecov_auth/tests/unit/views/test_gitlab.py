@@ -3,6 +3,7 @@ from uuid import UUID
 
 import pytest
 from django.urls import reverse
+from prometheus_client import REGISTRY
 
 from codecov_auth.models import Owner
 from shared.torngit import Gitlab
@@ -13,6 +14,16 @@ from utils.encryption import encryptor
 def _get_state_from_redis(mock_redis):
     key_redis = mock_redis.keys("*")[0].decode()
     return key_redis.replace("oauth-state-", "")
+
+
+def _login_callbacks(outcome):
+    return (
+        REGISTRY.get_sample_value(
+            "api_login_callbacks_total",
+            labels={"service": "gitlab", "outcome": outcome},
+        )
+        or 0
+    )
 
 
 @pytest.mark.django_db
@@ -88,10 +99,12 @@ def test_get_gitlab_already_with_code(client, mocker, db, settings, mock_redis):
     mock_create_user_onboarding_metric = mocker.patch(
         "shared.django_apps.codecov_metrics.service.codecov_metrics.UserOnboardingMetricsService.create_user_onboarding_metric"
     )
+    success_before = _login_callbacks("success")
     url = reverse("gitlab-login")
     mock_redis.setex("oauth-state-abc", 300, "http://localhost:3000/gl")
     res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
     assert res.status_code == 302
+    assert _login_callbacks("success") == success_before + 1
 
     owner = Owner.objects.get(pk=client.session["current_owner_id"])
     assert owner.username == "ThiagoCodecov"
@@ -171,10 +184,12 @@ def test_get_github_already_with_code_gitlab_error(
         raise TorngitClientGeneralError(403, "response", "message")
 
     mocker.patch.object(Gitlab, "get_authenticated_user", side_effect=helper_func)
+    errors_before = _login_callbacks("provider_error")
     url = reverse("gitlab-login")
     mock_redis.setex("oauth-state-abc", 300, "http://localhost:3000/gl")
     res = client.get(url, {"code": "aaaaaaa", "state": "abc"})
     assert res.status_code == 302
+    assert _login_callbacks("provider_error") == errors_before + 1
 
     assert "current_owner_id" not in client.session
     assert res.url == "/"

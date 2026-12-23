@@ -6,7 +6,7 @@ from django.conf import settings
 from django.shortcuts import redirect
 from django.views import View
 
-from codecov_auth.views.base import LoginMixin, StateMixin
+from codecov_auth.views.base import LoginMixin, StateMixin, record_login_callback
 from shared.django_apps.codecov_metrics.service.codecov_metrics import (
     UserOnboardingMetricsService,
 )
@@ -115,9 +115,11 @@ class GithubLoginView(LoginMixin, StateMixin, View):
         try:
             user_dict = self.fetch_user_data(code)
             if user_dict is None:
+                record_login_callback(self.service, "provider_error")
                 return redirect(self.error_redirection_page)
         except TorngitError:
             log.warning("Unable to log in due to problem on Github", exc_info=True)
+            record_login_callback(self.service, "provider_error")
             return redirect(self.error_redirection_page)
         owner = self.get_and_modify_owner(user_dict, request)
         redirection_url = self.modify_redirection_url_based_on_default_user_org(

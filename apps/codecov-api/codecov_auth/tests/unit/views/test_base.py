@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from freezegun import freeze_time
+from prometheus_client import REGISTRY
 
 from codecov_auth.models import DjangoSession, Owner, OwnerProfile, Session
 from codecov_auth.tests.factories import DjangoSessionFactory
@@ -18,6 +19,16 @@ from shared.django_apps.codecov_auth.tests.factories import (
     UserFactory,
 )
 from shared.license import LicenseInformation
+
+
+def _login_callbacks(outcome):
+    return (
+        REGISTRY.get_sample_value(
+            "api_login_callbacks_total",
+            labels={"service": "github", "outcome": outcome},
+        )
+        or 0
+    )
 
 
 def set_up_mixin(to=None):
@@ -160,8 +171,10 @@ def test_remove_state_with_with_delay(mock_redis):
 def test_remove_state_with_with_no_delay(mock_redis):
     mixin = set_up_mixin()
     mock_redis.set("oauth-state-abc", "http://localhost/gh/codecov")
+    mismatch_before = _login_callbacks("state_mismatch")
     mixin.remove_state("abc")
     assert mock_redis.get("oauth-state-abc") is None
+    assert _login_callbacks("state_mismatch") == mismatch_before
 
 
 class LoginMixinTests(TestCase):
@@ -740,8 +753,10 @@ class LoginMixinTests(TestCase):
     def test_login_unauthenticated_with_claimed_owner(self):
         self.request.user = None
         owner = OwnerFactory()
+        success_before = _login_callbacks("success")
         self.mixin_instance.login_owner(owner, self.request, HttpResponse())
         assert self.request.user == owner.user
+        assert _login_callbacks("success") == success_before + 1
 
     @patch("services.refresh.RefreshService.trigger_refresh", lambda *args: None)
     def test_login_unauthenticated_with_unclaimed_owner(self):
@@ -784,10 +799,12 @@ class LoginMixinTests(TestCase):
         user = UserFactory()
         owner = OwnerFactory(service="github")
         self.request.user = user
+        success_before = _login_callbacks("success")
         self.mixin_instance.login_owner(owner, self.request, HttpResponse())
         owner.refresh_from_db()
 
         assert self.request.user == owner.user
+        assert _login_callbacks("success") == success_before + 1
 
         # does not re-claim owner
         assert owner.user is not None
