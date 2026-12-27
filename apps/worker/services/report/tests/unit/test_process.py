@@ -13,6 +13,7 @@ from services.report import raw_upload_processor as process
 from services.report.parser import LegacyReportParser
 from services.report.parser.types import LegacyParsedRawReport, ParsedUploadedReportFile
 from services.report.report_builder import ReportBuilder
+from shared.reports.enums import CoverageParser
 from shared.reports.reportfile import ReportFile
 from shared.reports.resources import Report
 from shared.reports.types import ReportLine, ReportTotals
@@ -327,19 +328,19 @@ class TestProcessRawUploadCoverageParsers:
             b"SF:c.py\nDA:1,0\nend_of_record\n"
             b"<<<<<< EOF\n"
         )
-        coverage_parsers: list[str] = []
+        coverage_parsers: list[CoverageParser] = []
         report = process.process_raw_upload(
             UserYaml({}), parsed_report, Session(), coverage_parsers
         )
 
         assert sorted(report.files) == ["a.py", "b.py", "c.py"]
-        assert coverage_parsers == ["LcovProcessor", "VOneProcessor"]
+        assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.V1]
 
     def test_no_parsers_when_report_is_empty(self):
         parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
             b"# path=unknown.txt\nnot a coverage report\n<<<<<< EOF\n"
         )
-        coverage_parsers: list[str] = []
+        coverage_parsers: list[CoverageParser] = []
         with pytest.raises(ReportEmptyError):
             process.process_raw_upload(
                 UserYaml({}), parsed_report, Session(), coverage_parsers

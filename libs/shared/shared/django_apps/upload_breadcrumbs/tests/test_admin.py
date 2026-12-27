@@ -98,7 +98,7 @@ class UploadBreadcrumbAdminTest(TestCase):
             "uploader": "test_uploader",
             "error": Errors.BAD_REQUEST.value,
             "error_text": "This is a test error message that is very long and should be truncated",
-            "coverage_parser": "CoberturaProcessor",
+            "coverage_parsers": ["CoberturaProcessor", "LcovProcessor"],
         }
         breadcrumb = UploadBreadcrumbFactory(breadcrumb_data=breadcrumb_data)
 
@@ -108,7 +108,7 @@ class UploadBreadcrumbAdminTest(TestCase):
         self.assertIn("📍", result)  # milestone emoji
         self.assertIn("🔗", result)  # endpoint emoji
         self.assertIn("⬆️", result)  # uploader emoji
-        self.assertIn("🧩 CoberturaProcessor", result)  # coverage parser
+        self.assertIn("🧩 CoberturaProcessor, LcovProcessor", result)
         self.assertIn("❌", result)  # error emoji
         self.assertIn("💬", result)  # error text emoji
         self.assertIn(str(Milestones.COMMIT_PROCESSED.label), result)
@@ -183,7 +183,7 @@ class UploadBreadcrumbAdminTest(TestCase):
             "uploader": "test_uploader",
             "error": Errors.BAD_REQUEST.value,
             "error_text": "Test error",
-            "coverage_parser": "CoberturaProcessor",
+            "coverage_parsers": ["CoberturaProcessor", "LcovProcessor"],
         }
         breadcrumb = UploadBreadcrumbFactory(breadcrumb_data=breadcrumb_data)
 
@@ -193,7 +193,9 @@ class UploadBreadcrumbAdminTest(TestCase):
         self.assertIn("📍 Milestone:", result)
         self.assertIn("🔗 Endpoint:", result)
         self.assertIn("⬆️ Uploader:", result)
-        self.assertIn("🧩 Coverage Parser:</strong> CoberturaProcessor", result)
+        self.assertIn(
+            "🧩 Coverage Parsers:</strong> CoberturaProcessor, LcovProcessor", result
+        )
         self.assertIn("❌ Error:", result)
         self.assertIn("💬 Error Text:", result)
         self.assertIn("Raw JSON Data", result)

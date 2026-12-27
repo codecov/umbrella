@@ -58,7 +58,7 @@ class TestProcessUploadOrphanedTaskRecovery:
         mock_processing_result = MagicMock()
         mock_processing_result.error = None
         mock_processing_result.report = None
-        mock_processing_result.coverage_parser = None
+        mock_processing_result.coverage_parsers = []
         mock_report_service.return_value.build_report_from_raw_content.return_value = (
             mock_processing_result
         )
@@ -147,7 +147,7 @@ class TestProcessUploadOrphanedTaskRecovery:
         mock_processing_result = MagicMock()
         mock_processing_result.error = None
         mock_processing_result.report = None
-        mock_processing_result.coverage_parser = None
+        mock_processing_result.coverage_parsers = []
         mock_report_service.return_value.build_report_from_raw_content.return_value = (
             mock_processing_result
         )

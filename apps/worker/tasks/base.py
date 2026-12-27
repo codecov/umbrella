@@ -42,6 +42,7 @@ from shared.django_apps.upload_breadcrumbs.models import (
     Milestones,
 )
 from shared.metrics import Counter, Histogram
+from shared.reports.enums import CoverageParser
 from shared.torngit.base import TorngitBaseAdapter
 from shared.torngit.exceptions import TorngitClientError, TorngitRepoNotFoundError
 from shared.typings.torngit import AdditionalData
@@ -723,7 +724,7 @@ class BaseCodecovTask(celery_app.Task):
         upload_ids: list[int] = [],
         error: Errors | None = None,
         error_text: str | None = None,
-        coverage_parser: str | None = None,
+        coverage_parsers: list[CoverageParser] | None = None,
     ):
         """
         Queue a task to create an upload breadcrumb.
@@ -737,7 +738,7 @@ class BaseCodecovTask(celery_app.Task):
                         milestone=milestone,
                         error=error,
                         error_text=error_text,
-                        coverage_parser=coverage_parser,
+                        coverage_parsers=coverage_parsers,
                     ),
                     "upload_ids": upload_ids,
                     "sentry_trace_id": current_sentry_trace_id(),
@@ -753,6 +754,6 @@ class BaseCodecovTask(celery_app.Task):
                     "upload_ids": upload_ids,
                     "error": error,
                     "error_text": error_text,
-                    "coverage_parser": coverage_parser,
+                    "coverage_parsers": coverage_parsers,
                 },
             )

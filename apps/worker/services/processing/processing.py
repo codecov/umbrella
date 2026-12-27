@@ -66,9 +66,10 @@ def process_upload(
         else:
             result["successful"] = True
 
-        if coverage_parser := processing_result.coverage_parser:
-            upload.coverage_parser = coverage_parser
-            result["coverage_parser"] = coverage_parser
+        if processing_result.coverage_parsers:
+            coverage_parsers = [p.value for p in processing_result.coverage_parsers]
+            upload.coverage_parsers = coverage_parsers
+            result["coverage_parsers"] = coverage_parsers
         log.info("Finished processing upload", extra={"result": result})
 
         if processing_result.report:
