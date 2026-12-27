@@ -1,12 +1,13 @@
 import logging
 
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django_prometheus.models import ExportModelOperationsMixin
 
 from shared.django_apps.codecov.models import BaseCodecovModel
 from shared.django_apps.reports.managers import CommitReportManager
 from shared.django_apps.utils.services import get_short_service_name
-from shared.reports.enums import UploadState, UploadType
+from shared.reports.enums import CoverageParser, UploadState, UploadType
 from shared.upload.constants import ci
 
 log = logging.getLogger(__name__)
@@ -164,7 +165,10 @@ class ReportSession(
     upload_extras = models.JSONField(default=dict)
     state_id = models.IntegerField(null=True, choices=UploadState.choices())
     upload_type_id = models.IntegerField(null=True, choices=UploadType.choices())
-    coverage_parser = models.TextField(null=True)
+    coverage_parsers = ArrayField(
+        models.TextField(choices=[(p.value, p.value) for p in CoverageParser]),
+        null=True,
+    )
 
     class Meta:
         app_label = REPORTS_APP_LABEL

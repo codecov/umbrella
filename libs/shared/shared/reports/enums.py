@@ -1,3 +1,5 @@
+from enum import StrEnum
+
 from shared.utils.enums import CodecovDatabaseEnum
 
 
@@ -20,3 +22,35 @@ class UploadType(CodecovDatabaseEnum):
     def __init__(self, db_id, db_name):
         self.db_id = db_id
         self.db_name = db_name
+
+
+class CoverageParser(StrEnum):
+    # Values match the worker's language processor class names.
+    BULLSEYE = "BullseyeProcessor"
+    CLOVER = "CloverProcessor"
+    COBERTURA = "CoberturaProcessor"
+    COVERALLS = "CoverallsProcessor"
+    CSHARP = "CSharpProcessor"
+    DLST = "DLSTProcessor"
+    ELM = "ElmProcessor"
+    FLOWCOVER = "FlowcoverProcessor"
+    GAP = "GapProcessor"
+    GCOV = "GcovProcessor"
+    GO = "GoProcessor"
+    JACOCO = "JacocoProcessor"
+    JETBRAINS_XML = "JetBrainsXMLProcessor"
+    LCOV = "LcovProcessor"
+    LUA = "LuaProcessor"
+    MONO = "MonoProcessor"
+    NODE = "NodeProcessor"
+    PYCOVERAGE = "PyCoverageProcessor"
+    RLANG = "RlangProcessor"
+    SALESFORCE = "SalesforceProcessor"
+    SCALA = "ScalaProcessor"
+    SCOVERAGE = "SCoverageProcessor"
+    SIMPLECOV = "SimplecovProcessor"
+    V1 = "VOneProcessor"
+    VB = "VbProcessor"
+    VB2 = "VbTwoProcessor"
+    XCODE = "XCodeProcessor"
+    XCODE_PLIST = "XCodePlistProcessor"
