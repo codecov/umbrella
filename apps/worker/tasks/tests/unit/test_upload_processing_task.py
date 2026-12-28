@@ -113,9 +113,9 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"upload_id": upload.id_, "url": url},
             "successful": True,
-            "coverage_parsers": ["CoberturaProcessor"],
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
-        assert upload.coverage_parsers == ["CoberturaProcessor"]
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
         assert mock_self_app.tasks[
             upload_breadcrumb_task_name
         ].apply_async.call_args_list == [
@@ -136,7 +136,10 @@ class TestUploadProcessorTask:
                     "repo_id": commit.repoid,
                     "breadcrumb_data": BreadcrumbData(
                         milestone=Milestones.PROCESSING_UPLOAD,
-                        coverage_parsers=[CoverageParser.COBERTURA],
+                        coverage_parsers=[
+                            CoverageParser.COBERTURA,
+                            CoverageParser.UNPARSEABLE,
+                        ],
                     ),
                     "upload_ids": [upload.id_],
                     "sentry_trace_id": None,
@@ -198,9 +201,9 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"upload_id": upload.id_, "url": url},
             "successful": True,
-            "coverage_parsers": ["CoberturaProcessor"],
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
-        assert upload.coverage_parsers == ["CoberturaProcessor"]
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
         assert mock_self_app.tasks[
             upload_breadcrumb_task_name
         ].apply_async.call_args_list == [
@@ -221,7 +224,10 @@ class TestUploadProcessorTask:
                     "repo_id": commit.repoid,
                     "breadcrumb_data": BreadcrumbData(
                         milestone=Milestones.PROCESSING_UPLOAD,
-                        coverage_parsers=[CoverageParser.COBERTURA],
+                        coverage_parsers=[
+                            CoverageParser.COBERTURA,
+                            CoverageParser.UNPARSEABLE,
+                        ],
                     ),
                     "upload_ids": [upload.id_],
                     "sentry_trace_id": None,
@@ -271,9 +277,9 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"url": url, "upload_id": upload.id_},
             "successful": True,
-            "coverage_parsers": ["CoberturaProcessor"],
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
-        assert upload.coverage_parsers == ["CoberturaProcessor"]
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
 
         # storage is overwritten with parsed contents
         data = mock_storage.read_file("archive", url)
