@@ -25,7 +25,9 @@ class UploadType(CodecovDatabaseEnum):
 
 
 class CoverageParser(StrEnum):
-    # Values match the worker's language processor class names.
+    # Values match the worker's language processor class names, except
+    # UNPARSEABLE, which marks a report file no processor recognized.
+    UNPARSEABLE = "Unparseable"
     BULLSEYE = "BullseyeProcessor"
     CLOVER = "CloverProcessor"
     COBERTURA = "CoberturaProcessor"

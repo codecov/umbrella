@@ -14,6 +14,7 @@ class Migration(migrations.Migration):
             field=django.contrib.postgres.fields.ArrayField(
                 base_field=models.TextField(
                     choices=[
+                        ("Unparseable", "Unparseable"),
                         ("BullseyeProcessor", "BullseyeProcessor"),
                         ("CloverProcessor", "CloverProcessor"),
                         ("CoberturaProcessor", "CoberturaProcessor"),
