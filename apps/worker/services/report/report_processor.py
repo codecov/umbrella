@@ -12,6 +12,7 @@ from services.report.languages.helpers import remove_non_ascii
 from services.report.parser.types import ParsedUploadedReportFile
 from services.report.report_builder import ReportBuilder
 from shared.metrics import Counter, Histogram
+from shared.reports.enums import CoverageParser
 from shared.reports.resources import Report
 
 from .languages.bullseye import BullseyeProcessor
@@ -135,8 +136,24 @@ def report_type_matching(
     return raw_report, "txt"
 
 
+def _record_coverage_parser(
+    coverage_parsers: list[CoverageParser], processor_name: str
+) -> None:
+    try:
+        coverage_parser = CoverageParser(processor_name)
+    except ValueError:
+        log.warning(
+            "Processor is missing from CoverageParser",
+            extra={"processor_name": processor_name},
+        )
+        return
+    coverage_parsers.append(coverage_parser)
+
+
 def process_report(
-    report: ParsedUploadedReportFile, report_builder: ReportBuilder
+    report: ParsedUploadedReportFile,
+    report_builder: ReportBuilder,
+    coverage_parsers: list[CoverageParser] | None = None,
 ) -> Report | None:
     report_filename = report.filename or ""
     first_line = remove_non_ascii(report.get_first_line().decode(errors="replace"))
@@ -212,6 +229,8 @@ def process_report(
                 RAW_REPORT_PROCESSOR_COUNTER.labels(
                     processor=processor_name, result="success"
                 ).inc()
+                if coverage_parsers is not None:
+                    _record_coverage_parser(coverage_parsers, processor_name)
                 return report_builder_session.output_report()
             except CorruptRawReportError as e:
                 log.warning(
@@ -232,6 +251,8 @@ def process_report(
                     processor=processor_name, result="failure"
                 ).inc()
                 raise
+    if coverage_parsers is not None:
+        _record_coverage_parser(coverage_parsers, CoverageParser.UNPARSEABLE)
     log.warning(
         "File format could not be recognized",
         extra={

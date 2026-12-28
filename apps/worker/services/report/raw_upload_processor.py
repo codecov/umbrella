@@ -7,6 +7,7 @@ from services.path_fixer import PathFixer
 from services.report.parser.types import ParsedRawReport
 from services.report.report_builder import ReportBuilder
 from services.report.report_processor import process_report
+from shared.reports.enums import CoverageParser
 from shared.reports.resources import Report
 from shared.utils.sessions import Session
 
@@ -18,6 +19,7 @@ def process_raw_upload(
     commit_yaml,
     raw_reports: ParsedRawReport,
     session: Session,
+    coverage_parsers: list[CoverageParser] | None = None,
 ) -> Report:
     # ----------------------
     # Extract `git ls-files`
@@ -74,7 +76,9 @@ def process_raw_upload(
 
         try:
             report_from_file = process_report(
-                report=report_file, report_builder=report_builder_to_use
+                report=report_file,
+                report_builder=report_builder_to_use,
+                coverage_parsers=coverage_parsers,
             )
         except ReportExpiredException as r:
             r.filename = current_filename

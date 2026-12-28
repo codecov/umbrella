@@ -65,6 +65,11 @@ def process_upload(
             result["error"] = error.as_dict()
         else:
             result["successful"] = True
+
+        if processing_result.coverage_parsers:
+            coverage_parsers = [p.value for p in processing_result.coverage_parsers]
+            upload.coverage_parsers = coverage_parsers
+            result["coverage_parsers"] = coverage_parsers
         log.info("Finished processing upload", extra={"result": result})
 
         if processing_result.report:

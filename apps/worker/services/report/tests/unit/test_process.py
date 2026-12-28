@@ -13,6 +13,7 @@ from services.report import raw_upload_processor as process
 from services.report.parser import LegacyReportParser
 from services.report.parser.types import LegacyParsedRawReport, ParsedUploadedReportFile
 from services.report.report_builder import ReportBuilder
+from shared.reports.enums import CoverageParser
 from shared.reports.reportfile import ReportFile
 from shared.reports.resources import Report
 from shared.reports.types import ReportLine, ReportTotals
@@ -309,6 +310,60 @@ class TestProcessRawUploadFlags:
 
         assert master.files == ["folder/file.py"]
         assert master.sessions[0].flags == ["docker"]
+
+
+class TestProcessRawUploadCoverageParsers:
+    def test_collects_a_parser_per_file_in_order(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=coverage.lcov\n"
+            b"SF:a.py\nDA:1,1\nend_of_record\n"
+            b"<<<<<< EOF\n"
+            b"# path=coverage.json\n"
+            b'{"coverage": {"b.py": [null, 1]}}\n'
+            b"<<<<<< EOF\n"
+            b"# path=unknown.txt\n"
+            b"not a coverage report\n"
+            b"<<<<<< EOF\n"
+            b"# path=other.lcov\n"
+            b"SF:c.py\nDA:1,0\nend_of_record\n"
+            b"<<<<<< EOF\n"
+        )
+        coverage_parsers: list[CoverageParser] = []
+        report = process.process_raw_upload(
+            UserYaml({}), parsed_report, Session(), coverage_parsers
+        )
+
+        assert sorted(report.files) == ["a.py", "b.py", "c.py"]
+        assert coverage_parsers == [
+            CoverageParser.LCOV,
+            CoverageParser.V1,
+            CoverageParser.UNPARSEABLE,
+            CoverageParser.LCOV,
+        ]
+
+    def test_unparseable_when_no_file_is_recognized(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=unknown.txt\nnot a coverage report\n<<<<<< EOF\n"
+        )
+        coverage_parsers: list[CoverageParser] = []
+        with pytest.raises(ReportEmptyError):
+            process.process_raw_upload(
+                UserYaml({}), parsed_report, Session(), coverage_parsers
+            )
+
+        assert coverage_parsers == [CoverageParser.UNPARSEABLE]
+
+    def test_no_parsers_for_empty_files(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=empty.txt\n\n<<<<<< EOF\n"
+        )
+        coverage_parsers: list[CoverageParser] = []
+        with pytest.raises(ReportEmptyError):
+            process.process_raw_upload(
+                UserYaml({}), parsed_report, Session(), coverage_parsers
+            )
+
+        assert coverage_parsers == []
 
 
 class TestProcessReport:

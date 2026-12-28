@@ -10,6 +10,7 @@ from services.report import ProcessingError
 from shared.celery_config import upload_processor_task_name
 from shared.config import get_config
 from shared.django_apps.upload_breadcrumbs.models import Errors, Milestones
+from shared.reports.enums import CoverageParser
 from shared.upload.constants import UploadErrorCode
 from shared.yaml import UserYaml
 from tasks.base import BaseCodecovTask
@@ -134,7 +135,7 @@ class UploadProcessorTask(BaseCodecovTask, name=upload_processor_task_name):
                 )
 
         try:
-            return process_upload(
+            result = process_upload(
                 on_processing_error,
                 db_session,
                 int(repoid),
@@ -161,6 +162,16 @@ class UploadProcessorTask(BaseCodecovTask, name=upload_processor_task_name):
                 error_text=repr(e),
             )
             raise
+
+        if coverage_parsers := result.get("coverage_parsers"):
+            self._call_upload_breadcrumb_task(
+                commit_sha=commitid,
+                repo_id=repoid,
+                milestone=Milestones.PROCESSING_UPLOAD,
+                upload_ids=[arguments["upload_id"]],
+                coverage_parsers=[CoverageParser(p) for p in coverage_parsers],
+            )
+        return result
 
 
 RegisteredUploadTask = celery_app.register_task(UploadProcessorTask())

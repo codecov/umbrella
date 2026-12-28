@@ -12,6 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from pydantic import field_validator, model_validator
 
 from shared.django_apps.codecov.models import BaseModel
+from shared.reports.enums import CoverageParser
 
 
 class Milestones(models.TextChoices):
@@ -128,7 +129,8 @@ class BreadcrumbData(
 ):
     """
     Represents the data structure for the `breadcrumb_data` field which
-    contains information about the milestone, endpoint, error, and error text.
+    contains information about the milestone, endpoint, uploader, error, error
+    text, and coverage parsers.
 
     Each field is optional and cannot be set to an empty string. Note that any
     field not set or set to `None` will be excluded from the model dump.
@@ -144,6 +146,8 @@ class BreadcrumbData(
     :type error: Errors, optional
     :param error_text: Additional text describing the error.
     :type error_text: str, optional
+    :param coverage_parsers: The coverage parsers used to process the upload.
+    :type coverage_parsers: list[CoverageParser], optional
 
     :raises ValidationError: If no non-empty fields are provided.
     :raises ValidationError: If any field is explicitly set to an empty string.
@@ -157,11 +161,12 @@ class BreadcrumbData(
     uploader: str | None = None
     error: Errors | None = None
     error_text: str | None = None
+    coverage_parsers: list[CoverageParser] | None = None
 
     @field_validator("*", mode="after")
     @classmethod
     def validate_initialized(cls, value: Any) -> Any:
-        if value == "":
+        if value == "" or value == []:
             raise ValueError("field must not be empty.")
         return value
 
@@ -174,6 +179,7 @@ class BreadcrumbData(
                 self.uploader,
                 self.error,
                 self.error_text,
+                self.coverage_parsers,
             ]
         ):
             raise ValueError("at least one field must be provided.")

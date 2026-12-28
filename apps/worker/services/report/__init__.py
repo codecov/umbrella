@@ -1,7 +1,7 @@
 import itertools
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import time
 from typing import Any
 
@@ -44,7 +44,7 @@ from services.yaml.reader import get_paths_from_flags, read_yaml_field
 from shared.api_archive.archive import ArchiveService
 from shared.django_apps.reports.models import ReportType
 from shared.reports.carryforward import generate_carryforward_report
-from shared.reports.enums import UploadState, UploadType
+from shared.reports.enums import CoverageParser, UploadState, UploadType
 from shared.reports.resources import Report
 from shared.reports.types import TOTALS_MAP
 from shared.storage.exceptions import FileNotInStorageError
@@ -124,6 +124,7 @@ class ProcessingResult:
     session: Session
     report: Report | None = None
     error: ProcessingError | None = None
+    coverage_parsers: list[CoverageParser] = field(default_factory=list)
 
 
 @dataclass
@@ -650,7 +651,9 @@ class ReportService(BaseReportService):
 
         log.debug("Retrieved report for processing from url %s", archive_url)
         try:
-            result.report = process_raw_upload(self.current_yaml, raw_report, session)
+            result.report = process_raw_upload(
+                self.current_yaml, raw_report, session, result.coverage_parsers
+            )
 
             log.info(
                 "Successfully processed report",

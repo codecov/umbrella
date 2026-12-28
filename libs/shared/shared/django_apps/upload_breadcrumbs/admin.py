@@ -308,6 +308,9 @@ class UploadBreadcrumbAdmin(admin.ModelAdmin):
             uploader_label = data["uploader"]
             parts.append(f"⬆️ {uploader_label}")
 
+        if data.get("coverage_parsers"):
+            parts.append(f"🧩 {', '.join(data['coverage_parsers'])}")
+
         if data.get("error"):
             error_label = Errors(data["error"]).label
             parts.append(f"❌ {error_label}")
@@ -351,6 +354,11 @@ class UploadBreadcrumbAdmin(admin.ModelAdmin):
             uploader_label = data["uploader"]
             html_parts.append(
                 f"<div><strong>⬆️ Uploader:</strong> {uploader_label}</div>"
+            )
+
+        if data.get("coverage_parsers"):
+            html_parts.append(
+                f"<div><strong>🧩 Coverage Parsers:</strong> {', '.join(data['coverage_parsers'])}</div>"
             )
 
         if data.get("error"):

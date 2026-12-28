@@ -28,6 +28,7 @@ from shared.django_apps.upload_breadcrumbs.models import (
     Errors,
     Milestones,
 )
+from shared.reports.enums import CoverageParser
 from shared.reports.reportfile import ReportFile
 from shared.reports.resources import Report
 from shared.reports.types import ReportLine, ReportTotals
@@ -112,20 +113,39 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"upload_id": upload.id_, "url": url},
             "successful": True,
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
-        mock_self_app.tasks[
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
+        assert mock_self_app.tasks[
             upload_breadcrumb_task_name
-        ].apply_async.assert_called_once_with(
-            kwargs={
-                "commit_sha": commit.commitid,
-                "repo_id": commit.repoid,
-                "breadcrumb_data": BreadcrumbData(
-                    milestone=Milestones.PROCESSING_UPLOAD,
-                ),
-                "upload_ids": [upload.id_],
-                "sentry_trace_id": None,
-            }
-        )
+        ].apply_async.call_args_list == [
+            call(
+                kwargs={
+                    "commit_sha": commit.commitid,
+                    "repo_id": commit.repoid,
+                    "breadcrumb_data": BreadcrumbData(
+                        milestone=Milestones.PROCESSING_UPLOAD,
+                    ),
+                    "upload_ids": [upload.id_],
+                    "sentry_trace_id": None,
+                }
+            ),
+            call(
+                kwargs={
+                    "commit_sha": commit.commitid,
+                    "repo_id": commit.repoid,
+                    "breadcrumb_data": BreadcrumbData(
+                        milestone=Milestones.PROCESSING_UPLOAD,
+                        coverage_parsers=[
+                            CoverageParser.COBERTURA,
+                            CoverageParser.UNPARSEABLE,
+                        ],
+                    ),
+                    "upload_ids": [upload.id_],
+                    "sentry_trace_id": None,
+                }
+            ),
+        ]
 
     @pytest.mark.integration
     @pytest.mark.django_db
@@ -181,20 +201,39 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"upload_id": upload.id_, "url": url},
             "successful": True,
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
-        mock_self_app.tasks[
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
+        assert mock_self_app.tasks[
             upload_breadcrumb_task_name
-        ].apply_async.assert_called_once_with(
-            kwargs={
-                "commit_sha": commit.commitid,
-                "repo_id": commit.repoid,
-                "breadcrumb_data": BreadcrumbData(
-                    milestone=Milestones.PROCESSING_UPLOAD,
-                ),
-                "upload_ids": [upload.id_],
-                "sentry_trace_id": None,
-            }
-        )
+        ].apply_async.call_args_list == [
+            call(
+                kwargs={
+                    "commit_sha": commit.commitid,
+                    "repo_id": commit.repoid,
+                    "breadcrumb_data": BreadcrumbData(
+                        milestone=Milestones.PROCESSING_UPLOAD,
+                    ),
+                    "upload_ids": [upload.id_],
+                    "sentry_trace_id": None,
+                }
+            ),
+            call(
+                kwargs={
+                    "commit_sha": commit.commitid,
+                    "repo_id": commit.repoid,
+                    "breadcrumb_data": BreadcrumbData(
+                        milestone=Milestones.PROCESSING_UPLOAD,
+                        coverage_parsers=[
+                            CoverageParser.COBERTURA,
+                            CoverageParser.UNPARSEABLE,
+                        ],
+                    ),
+                    "upload_ids": [upload.id_],
+                    "sentry_trace_id": None,
+                }
+            ),
+        ]
 
     @pytest.mark.django_db
     def test_upload_processor_call_with_upload_obj(
@@ -238,7 +277,9 @@ class TestUploadProcessorTask:
             "upload_id": upload.id_,
             "arguments": {"url": url, "upload_id": upload.id_},
             "successful": True,
+            "coverage_parsers": ["CoberturaProcessor", "Unparseable"],
         }
+        assert upload.coverage_parsers == ["CoberturaProcessor", "Unparseable"]
 
         # storage is overwritten with parsed contents
         data = mock_storage.read_file("archive", url)

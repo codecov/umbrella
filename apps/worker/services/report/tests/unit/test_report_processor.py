@@ -1,8 +1,12 @@
 import pytest
 
+from services.report import report_processor
+from services.report.languages.base import BaseLanguageProcessor
 from services.report.languages.helpers import remove_non_ascii
 from services.report.parser.types import ParsedUploadedReportFile
+from services.report.report_builder import ReportBuilder
 from services.report.report_processor import process_report, report_type_matching
+from shared.reports.enums import CoverageParser
 
 xcode_report = b"""/Users/distiller/project/Auth0/A0ChallengeGenerator.m:
    28|       |@implementation A0SHA256ChallengeGenerator
@@ -61,3 +65,58 @@ def test_empty_json():
     raw_report = ParsedUploadedReportFile(filename="name", file_contents=b"[]")
     report = process_report(raw_report, None)
     assert report is None
+
+
+def test_process_report_records_coverage_parsers():
+    report_builder = ReportBuilder(
+        current_yaml=None, sessionid=0, ignored_lines={}, path_fixer=str
+    )
+    coverage_parsers: list[CoverageParser] = []
+    lcov = ParsedUploadedReportFile(
+        filename="coverage.lcov", file_contents=b"SF:a.py\nDA:1,1\nend_of_record\n"
+    )
+
+    assert process_report(lcov, report_builder, coverage_parsers) is not None
+    assert process_report(lcov, report_builder, coverage_parsers) is not None
+    assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.LCOV]
+
+    unknown = ParsedUploadedReportFile(filename="name", file_contents=b"not coverage")
+    assert process_report(unknown, report_builder, coverage_parsers) is None
+    assert process_report(unknown, report_builder, coverage_parsers) is None
+    assert coverage_parsers == [
+        CoverageParser.LCOV,
+        CoverageParser.LCOV,
+        CoverageParser.UNPARSEABLE,
+        CoverageParser.UNPARSEABLE,
+    ]
+
+
+def test_process_report_skips_unknown_coverage_parser(mocker):
+    mocker.patch.object(
+        report_processor, "CoverageParser", side_effect=ValueError("unknown")
+    )
+    report_builder = ReportBuilder(
+        current_yaml=None, sessionid=0, ignored_lines={}, path_fixer=str
+    )
+    coverage_parsers: list[CoverageParser] = []
+    lcov = ParsedUploadedReportFile(
+        filename="coverage.lcov", file_contents=b"SF:a.py\nDA:1,1\nend_of_record\n"
+    )
+
+    assert process_report(lcov, report_builder, coverage_parsers) is not None
+    assert coverage_parsers == []
+
+
+def test_every_processor_has_a_coverage_parser():
+    processor_names = {
+        obj.__name__
+        for obj in vars(report_processor).values()
+        if isinstance(obj, type)
+        and issubclass(obj, BaseLanguageProcessor)
+        and obj is not BaseLanguageProcessor
+    }
+
+    assert len(processor_names) == 28
+    assert processor_names == {
+        p.value for p in CoverageParser if p != CoverageParser.UNPARSEABLE
+    }

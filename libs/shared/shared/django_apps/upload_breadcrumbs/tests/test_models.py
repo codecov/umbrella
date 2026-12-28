@@ -13,6 +13,7 @@ from shared.django_apps.upload_breadcrumbs.models import (
 from shared.django_apps.upload_breadcrumbs.tests.factories import (
     UploadBreadcrumbFactory,
 )
+from shared.reports.enums import CoverageParser
 
 
 @pytest.mark.parametrize(
@@ -196,12 +197,14 @@ class TestBreadcrumbData:
             uploader="codecov-cli",
             error=Errors.UNKNOWN,
             error_text="An unknown error occurred.",
+            coverage_parsers=[CoverageParser.COBERTURA],
         )
         assert data.milestone == Milestones.FETCHING_COMMIT_DETAILS
         assert data.endpoint == Endpoints.CREATE_COMMIT
         assert data.uploader == "codecov-cli"
         assert data.error == Errors.UNKNOWN
         assert data.error_text == "An unknown error occurred."
+        assert data.coverage_parsers == [CoverageParser.COBERTURA]
 
     def test_valid_some_fields(self):
         data = BreadcrumbData(
@@ -213,6 +216,14 @@ class TestBreadcrumbData:
         assert data.uploader is None
         assert data.error is None
         assert data.error_text is None
+        assert data.coverage_parsers is None
+
+    def test_valid_coverage_parsers_only(self):
+        data = BreadcrumbData(coverage_parsers=["LcovProcessor", "VOneProcessor"])
+        assert data.coverage_parsers == ["LcovProcessor", "VOneProcessor"]
+        assert data.model_dump() == {
+            "coverage_parsers": ["LcovProcessor", "VOneProcessor"]
+        }
 
     def test_invalid_empty(self):
         with pytest.raises(PydanticValidationError) as excinfo:
@@ -241,6 +252,20 @@ class TestBreadcrumbData:
                     "error_text": "",
                 },
                 "field must not be empty.",
+            ),
+            (
+                {
+                    "milestone": Milestones.PROCESSING_UPLOAD,
+                    "coverage_parsers": [],
+                },
+                "field must not be empty.",
+            ),
+            (
+                {
+                    "milestone": Milestones.PROCESSING_UPLOAD,
+                    "coverage_parsers": ["NotAParser"],
+                },
+                "Input should be",
             ),
             (
                 {
@@ -283,6 +308,7 @@ class TestBreadcrumbData:
             uploader="codecov-cli",
             error=Errors.UNKNOWN,
             error_text="An unknown error occurred.",
+            coverage_parsers=[CoverageParser.COBERTURA],
         )
         dumped_data = data.model_dump()
         expected_data = {
@@ -291,6 +317,7 @@ class TestBreadcrumbData:
             "uploader": "codecov-cli",
             "error": Errors.UNKNOWN.value,
             "error_text": "An unknown error occurred.",
+            "coverage_parsers": ["CoberturaProcessor"],
         }
         assert dumped_data == expected_data
 
