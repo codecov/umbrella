@@ -147,8 +147,7 @@ def _record_coverage_parser(
             extra={"processor_name": processor_name},
         )
         return
-    if coverage_parser not in coverage_parsers:
-        coverage_parsers.append(coverage_parser)
+    coverage_parsers.append(coverage_parser)
 
 
 def process_report(

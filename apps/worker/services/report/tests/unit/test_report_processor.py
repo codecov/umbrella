@@ -78,12 +78,17 @@ def test_process_report_records_coverage_parsers():
 
     assert process_report(lcov, report_builder, coverage_parsers) is not None
     assert process_report(lcov, report_builder, coverage_parsers) is not None
-    assert coverage_parsers == [CoverageParser.LCOV]
+    assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.LCOV]
 
     unknown = ParsedUploadedReportFile(filename="name", file_contents=b"not coverage")
     assert process_report(unknown, report_builder, coverage_parsers) is None
     assert process_report(unknown, report_builder, coverage_parsers) is None
-    assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.UNPARSEABLE]
+    assert coverage_parsers == [
+        CoverageParser.LCOV,
+        CoverageParser.LCOV,
+        CoverageParser.UNPARSEABLE,
+        CoverageParser.UNPARSEABLE,
+    ]
 
 
 def test_process_report_skips_unknown_coverage_parser(mocker):

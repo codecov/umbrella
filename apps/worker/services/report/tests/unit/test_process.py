@@ -313,7 +313,7 @@ class TestProcessRawUploadFlags:
 
 
 class TestProcessRawUploadCoverageParsers:
-    def test_collects_unique_parsers_in_order(self):
+    def test_collects_a_parser_per_file_in_order(self):
         parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
             b"# path=coverage.lcov\n"
             b"SF:a.py\nDA:1,1\nend_of_record\n"
@@ -338,6 +338,7 @@ class TestProcessRawUploadCoverageParsers:
             CoverageParser.LCOV,
             CoverageParser.V1,
             CoverageParser.UNPARSEABLE,
+            CoverageParser.LCOV,
         ]
 
     def test_unparseable_when_no_file_is_recognized(self):
