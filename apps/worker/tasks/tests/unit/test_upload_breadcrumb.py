@@ -11,7 +11,7 @@ from shared.django_apps.upload_breadcrumbs.models import (
     Milestones,
     UploadBreadcrumb,
 )
-from tasks.upload_breadcrumb import UploadBreadcrumbTask
+from tasks.upload_breadcrumb import UploadBreadcrumbTask, uploader_versions
 
 
 class TestUploadBreadcrumbTask:
@@ -116,6 +116,15 @@ class TestUploadBreadcrumbTask:
                 1,
             ),
             CounterAssertion(
+                "upload_breadcrumbs_uploader_version_total",
+                {
+                    "uploader": "github-action-uploader",
+                    "integration_version": "2.1.0",
+                    "client_version": "0.8.0",
+                },
+                1,
+            ),
+            CounterAssertion(
                 "upload_breadcrumbs_error_total",
                 {"error": Errors.UNSUPPORTED_FORMAT.label},
                 1,
@@ -165,3 +174,25 @@ class TestUploadBreadcrumbTask:
                     milestone=Milestones.READY_FOR_REPORT,
                 ),
             )
+
+
+@pytest.mark.parametrize(
+    "uploader,expected",
+    [
+        ("github-actions-7.2.0-codecov-cli-11.4.0", ("7.2.0", "11.4.0")),
+        ("circleci-orb-6.2.0-codecov-cli-11.4.0", ("6.2.0", "11.4.0")),
+        ("wrapper-0.4.0-codecov-cli-11.4.0", ("0.4.0", "11.4.0")),
+        ("codecov-cli-11.4.0", ("none", "11.4.0")),
+        ("codecov-cli/11.3.1", ("none", "11.3.1")),
+        ("codecov-cli-None", ("none", "unknown")),
+        ("github-action-2.1.0-uploader-0.8.0", ("2.1.0", "0.8.0")),
+        ("uploader-0.8.0", ("none", "0.8.0")),
+        ("node-v3.8.3", ("none", "v3.8.3")),
+        ("py2.1.13", ("none", "2.1.13")),
+        ("codecov-circleci-orb-1.2.3-1.0.6", ("none", "1.2.3-1.0.6")),
+        ("exe-1.13.0 7ae0cff1f1999c619ffbbb39430d4e545f25ef14", ("other", "other")),
+        ("codecov-cli", ("other", "other")),
+    ],
+)
+def test_uploader_versions(uploader, expected):
+    assert uploader_versions(uploader) == expected

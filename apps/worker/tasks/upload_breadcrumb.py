@@ -29,6 +29,12 @@ UPLOAD_BREADCRUMB_UPLOADER_COUNTER = Counter(
     ["uploader"],
 )
 
+UPLOAD_BREADCRUMB_UPLOADER_VERSION_COUNTER = Counter(
+    "upload_breadcrumbs_uploader_version_total",
+    "Number of upload breadcrumbs by uploader, integration version and client version",
+    ["uploader", "integration_version", "client_version"],
+)
+
 UPLOAD_BREADCRUMB_MILESTONE_COUNTER = Counter(
     "upload_breadcrumbs_milestone_total",
     "Number of upload breadcrumbs by milestone",
@@ -40,6 +46,27 @@ UPLOAD_BREADCRUMB_ERROR_COUNTER = Counter(
     "Number of upload breadcrumbs by error",
     ["error"],
 )
+
+
+_VERSION = r"v?\d+(?:\.\d+)*"
+# (pattern, has integration version); anything else is labelled "other" to bound cardinality.
+_UPLOADER_VERSION_PATTERNS = [
+    (re.compile(rf".+?-({_VERSION})-codecov-cli-({_VERSION}|None)"), True),
+    (re.compile(rf"codecov-cli[-/]({_VERSION}|None)"), False),
+    (re.compile(rf".+?-({_VERSION})-uploader-({_VERSION})"), True),
+    (re.compile(rf"[A-Za-z_-]+?-?({_VERSION}(?:-{_VERSION})?)"), False),
+]
+
+
+def uploader_versions(uploader: str) -> tuple[str, str]:
+    """Return the (integration_version, client_version) labels for an uploader string."""
+    for pattern, has_integration in _UPLOADER_VERSION_PATTERNS:
+        if match := pattern.fullmatch(uploader):
+            versions = match.groups()
+            integration = versions[0] if has_integration else "none"
+            client = versions[-1] if versions[-1] != "None" else "unknown"
+            return integration, client
+    return "other", "other"
 
 
 class UploadBreadcrumbTask(BaseCodecovTask, name=upload_breadcrumb_task_name):
@@ -79,6 +106,17 @@ class UploadBreadcrumbTask(BaseCodecovTask, name=upload_breadcrumb_task_name):
             inc_counter(
                 UPLOAD_BREADCRUMB_UPLOADER_COUNTER,
                 labels={"uploader": uploader_without_version},
+            )
+            integration_version, client_version = uploader_versions(
+                breadcrumb_data.uploader
+            )
+            inc_counter(
+                UPLOAD_BREADCRUMB_UPLOADER_VERSION_COUNTER,
+                labels={
+                    "uploader": uploader_without_version,
+                    "integration_version": integration_version,
+                    "client_version": client_version,
+                },
             )
 
         if breadcrumb_data.error:
