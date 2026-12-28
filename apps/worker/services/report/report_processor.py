@@ -252,6 +252,8 @@ def process_report(
                     processor=processor_name, result="failure"
                 ).inc()
                 raise
+    if coverage_parsers is not None:
+        _record_coverage_parser(coverage_parsers, CoverageParser.UNPARSEABLE)
     log.warning(
         "File format could not be recognized",
         extra={

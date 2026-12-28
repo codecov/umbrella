@@ -334,11 +334,27 @@ class TestProcessRawUploadCoverageParsers:
         )
 
         assert sorted(report.files) == ["a.py", "b.py", "c.py"]
-        assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.V1]
+        assert coverage_parsers == [
+            CoverageParser.LCOV,
+            CoverageParser.V1,
+            CoverageParser.UNPARSEABLE,
+        ]
 
-    def test_no_parsers_when_report_is_empty(self):
+    def test_unparseable_when_no_file_is_recognized(self):
         parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
             b"# path=unknown.txt\nnot a coverage report\n<<<<<< EOF\n"
+        )
+        coverage_parsers: list[CoverageParser] = []
+        with pytest.raises(ReportEmptyError):
+            process.process_raw_upload(
+                UserYaml({}), parsed_report, Session(), coverage_parsers
+            )
+
+        assert coverage_parsers == [CoverageParser.UNPARSEABLE]
+
+    def test_no_parsers_for_empty_files(self):
+        parsed_report = LegacyReportParser().parse_raw_report_from_bytes(
+            b"# path=empty.txt\n\n<<<<<< EOF\n"
         )
         coverage_parsers: list[CoverageParser] = []
         with pytest.raises(ReportEmptyError):

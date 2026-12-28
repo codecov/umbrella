@@ -80,9 +80,10 @@ def test_process_report_records_coverage_parsers():
     assert process_report(lcov, report_builder, coverage_parsers) is not None
     assert coverage_parsers == [CoverageParser.LCOV]
 
-    unknown = ParsedUploadedReportFile(filename="name", file_contents=b"{}")
+    unknown = ParsedUploadedReportFile(filename="name", file_contents=b"not coverage")
     assert process_report(unknown, report_builder, coverage_parsers) is None
-    assert coverage_parsers == [CoverageParser.LCOV]
+    assert process_report(unknown, report_builder, coverage_parsers) is None
+    assert coverage_parsers == [CoverageParser.LCOV, CoverageParser.UNPARSEABLE]
 
 
 def test_process_report_skips_unknown_coverage_parser(mocker):
@@ -111,4 +112,6 @@ def test_every_processor_has_a_coverage_parser():
     }
 
     assert len(processor_names) == 28
-    assert processor_names == {p.value for p in CoverageParser}
+    assert processor_names == {
+        p.value for p in CoverageParser if p != CoverageParser.UNPARSEABLE
+    }
