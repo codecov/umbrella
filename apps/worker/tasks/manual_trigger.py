@@ -8,6 +8,7 @@ from database.models import Commit, Pull
 from database.models.reports import CommitReport, Upload
 from services.comparison import get_or_create_comparison
 from services.lock_manager import LockManager, LockRetry, LockType
+from services.manual_trigger_marker import mark_manual_trigger_fired
 from shared.celery_config import (
     DEFAULT_LOCK_TIMEOUT_SECONDS,
     TASK_MAX_RETRIES_DEFAULT,
@@ -149,6 +150,7 @@ class ManualTriggerTask(
                 "commit_yaml": commit_yaml.to_dict() if commit_yaml else None,
             },
         )
+        mark_manual_trigger_fired(repoid, commitid)
         self.app.tasks[notify_task_name].apply_async(
             kwargs={
                 "repoid": repoid,

@@ -1,5 +1,6 @@
 import random
 
+import fakeredis
 import pytest
 from celery.exceptions import MaxRetriesExceededError, Retry
 
@@ -7,6 +8,10 @@ from database.models import Pull
 from database.tests.factories import CommitFactory, PullFactory
 from database.tests.factories.core import UploadFactory
 from services.lock_manager import LockRetry
+from services.manual_trigger_marker import (
+    MANUAL_TRIGGER_MARKER_TTL_SECONDS,
+    manual_trigger_marker_key,
+)
 from shared.celery_config import TASK_MAX_RETRIES_DEFAULT
 from shared.reports.enums import UploadState
 from tasks.manual_trigger import ManualTriggerTask
@@ -699,3 +704,72 @@ class TestUploadCompletionTask:
             "message": "All uploads are processed. Triggering notifications.",
         }
         mocked_app.tasks["app.tasks.notify.Notify"].apply_async.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "upload_state,retries,fires",
+        [
+            pytest.param("processed", 0, True, id="notifies"),
+            pytest.param("started", 0, False, id="coverage-pending"),
+            pytest.param("started", 5, False, id="retries-exhausted"),
+        ],
+    )
+    def test_records_that_trigger_fired(
+        self,
+        mocker,
+        mock_configuration,
+        dbsession,
+        mock_redis,
+        upload_state,
+        retries,
+        fires,
+    ):
+        marker_redis = fakeredis.FakeRedis()
+        mocker.patch(
+            "services.manual_trigger_marker.get_redis_connection",
+            return_value=marker_redis,
+        )
+        mocked_app = mocker.patch.object(
+            ManualTriggerTask,
+            "app",
+            tasks={"app.tasks.notify.Notify": mocker.MagicMock()},
+        )
+        # stops a real `retry` from publishing to the broker
+        mocker.patch("celery.canvas.Signature.apply_async")
+        commit = CommitFactory.create(pullid=None)
+        dbsession.add(commit)
+        state_id = (
+            UploadState.UPLOADED if upload_state == "started" else UploadState.PROCESSED
+        ).db_id
+        dbsession.add(
+            UploadFactory.create(
+                report__commit=commit, state=upload_state, state_id=state_id
+            )
+        )
+        dbsession.flush()
+        key = manual_trigger_marker_key(commit.repoid, commit.commitid)
+        marked_when_queued = []
+        notify = mocked_app.tasks["app.tasks.notify.Notify"].apply_async
+        notify.side_effect = lambda **_: marked_when_queued.append(
+            marker_redis.exists(key)
+        )
+
+        task = ManualTriggerTask()
+        ensure_hard_time_limit_task_is_numeric(mocker, task)
+        # `called_directly=False` makes Celery enforce `max_retries`
+        task.push_request(retries=retries, called_directly=False)
+        try:
+            task.run_impl(
+                dbsession,
+                repoid=commit.repoid,
+                commitid=commit.commitid,
+                current_yaml={},
+            )
+        except Retry:
+            pass
+        finally:
+            task.pop_request()
+
+        assert marked_when_queued == ([1] if fires else [])
+        assert bool(marker_redis.exists(key)) is fires
+        if fires:
+            assert 0 < marker_redis.ttl(key) <= MANUAL_TRIGGER_MARKER_TTL_SECONDS
